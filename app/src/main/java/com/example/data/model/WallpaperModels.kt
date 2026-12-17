@@ -1,0 +1,90 @@
+package com.example.data.model
+
+import androidx.compose.runtime.Immutable
+
+@Immutable
+data class WallpaperItem(
+  val id: String,
+  val title: String,
+  val sourceName: String,
+  val thumbUrl: String,
+  val fullUrl: String,
+  val width: Int,
+  val height: Int,
+  val fileSizeBytes: Long = 0L,
+  val category: String = "Photography",
+  val colors: List<String> = emptyList(),
+  val author: String? = null,
+) {
+  val aspectRatio: Float
+    get() =
+      if (width > 0 && height > 0) {
+        (width.toFloat() / height.toFloat()).coerceIn(0.45f, 2.2f)
+      } else {
+        0.75f
+      }
+
+  val dimensionsLabel: String
+    get() = if (width > 0 && height > 0) "$width × $height" else "Ultra HD"
+
+  val resolutionBadge: String
+    get() {
+      val maxDim = maxOf(width, height)
+      return when {
+        maxDim >= 5120 -> "5K+"
+        maxDim >= 3840 || (width.toLong() * height.toLong() >= 8_000_000L) -> "4K UHD"
+        maxDim >= 2560 -> "2K QHD"
+        else -> "HD+"
+      }
+    }
+
+  val formattedFileSize: String
+    get() =
+      when {
+        fileSizeBytes <= 0L -> "Original"
+        fileSizeBytes >= 1_048_576L ->
+          String.format("%.1f MB", fileSizeBytes / 1_048_576f)
+        else -> "${(fileSizeBytes / 1024L).coerceAtLeast(1L)} KB"
+      }
+}
+
+enum class WallpaperCategory(val label: String, val query: String, val commonsQuery: String) {
+  FEATURED("All 4K", "", "landscape photography sunset mountains"),
+  NATURE("Nature", "nature landscape mountain forest", "mountain alpine forest landscape"),
+  COSMOS("Cosmos", "nebula galaxy space cosmos", "nebula galaxy stars telescope"),
+  MINIMAL("Minimal", "minimalist abstract geometry", "minimalist architecture geometric"),
+  ARCHITECTURE("Architecture", "architecture modern building skyline", "modern architecture skyline"),
+  NEON("Neon Night", "cyberpunk neon city night", "city night neon lights skyline"),
+  OCEAN("Ocean", "ocean waves aerial coast", "ocean aerial waves coastline"),
+  AMOLED("Dark Studio", "dark black abstract oled", "dark night sky stars aurora"),
+}
+
+enum class ResolutionFilter(
+  val label: String,
+  val shortLabel: String,
+  val atleast: String?,
+  val ratios: String?,
+) {
+  FOUR_K("4K UHD (3840×2160+)", "4K UHD+", "3840x2160", null),
+  PORTRAIT_QHD("Phone Portrait", "9:16 Phone", "1440x2560", "9x16,10x16,9x18"),
+  QHD("2K QHD (2560×1440+)", "2K QHD+", "2560x1440", null),
+}
+
+enum class SortOrder(val label: String, val apiValue: String) {
+  TOPLIST("Top 4K", "toplist"),
+  VIEWS("Most Viewed", "views"),
+  FAVORITES("Most Saved", "favorites"),
+  LATEST("Latest", "date_added"),
+  RANDOM("Shuffle", "random"),
+}
+
+enum class WallpaperTarget(val label: String) {
+  HOME("Home Screen"),
+  LOCK("Lock Screen"),
+  BOTH("Home & Lock Screens"),
+}
+
+enum class CropMode(val label: String, val subtitle: String) {
+  CENTER_CROP("Fit Screen", "Precision center-crop tailored to your display"),
+  FULL_FRAME("Full 4K Frame", "Keep full wide image for launcher parallax scrolling"),
+}
