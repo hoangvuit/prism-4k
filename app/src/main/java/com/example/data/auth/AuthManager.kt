@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.util.Log
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -129,9 +130,16 @@ object AuthManager {
       }
     } catch (e: CancellationException) {
       throw e
-    } catch (_: GetCredentialCancellationException) {
-      Result.failure(IllegalStateException("Sign-in cancelled"))
+    } catch (e: GetCredentialCancellationException) {
+      Log.w("Auth", "Google Sign-In cancelled or rejected: ${e.errorMessage}", e)
+      val detail = e.errorMessage?.toString()?.takeIf { it.isNotBlank() }
+      Result.failure(
+        IllegalStateException(
+          detail ?: "Sign-in cancelled. If no Google prompt appeared, ensure this APK is signed with the registered debug keystore.",
+        ),
+      )
     } catch (e: Exception) {
+      Log.e("Auth", "Google Sign-In failed", e)
       Result.failure(e)
     }
   }
