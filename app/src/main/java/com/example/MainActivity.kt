@@ -63,6 +63,7 @@ import com.example.ui.screens.WallpaperDetailScreen
 import com.example.ui.theme.Prism4KTheme
 import com.example.ui.theme.ThemeMode
 import com.example.ui.viewmodel.WallpaperViewModel
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 
@@ -87,6 +88,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun Prism4KRoot() {
   val context = LocalContext.current
+  val isFirebaseConfigured = remember(context) { FirebaseApp.getApps(context).isNotEmpty() }
+
+  if (!isFirebaseConfigured) {
+    Prism4KTheme(themeMode = ThemeMode.DARK, dynamicColor = false) {
+      AuthScreen(auth = null)
+    }
+    return
+  }
+
   val auth = remember { FirebaseAuth.getInstance() }
   val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
 

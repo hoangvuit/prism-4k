@@ -58,7 +58,7 @@ import kotlinx.coroutines.launch
 
 @Composable
 fun AuthScreen(
-  auth: FirebaseAuth,
+  auth: FirebaseAuth?,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -188,6 +188,10 @@ fun AuthScreen(
         Button(
           onClick = {
             if (isSigningIn) return@Button
+            if (auth == null) {
+              errorMessage = "Firebase configuration (google-services.json) is missing in this build."
+              return@Button
+            }
             val activity = context.findActivity()
             if (activity == null) {
               errorMessage = "Unable to access sign-in window."
