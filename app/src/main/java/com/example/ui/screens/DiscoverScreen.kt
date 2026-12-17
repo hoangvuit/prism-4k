@@ -53,6 +53,8 @@ import androidx.compose.material.icons.outlined.Water
 import androidx.compose.material.icons.rounded.ArrowDropDown
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
@@ -102,20 +104,24 @@ import com.example.data.model.ResolutionFilter
 import com.example.data.model.SortOrder
 import com.example.data.model.WallpaperCategory
 import com.example.data.model.WallpaperItem
+import com.example.data.model.WallpaperSource
 import com.example.ui.viewmodel.GalleryUiState
 
 @Composable
 fun DiscoverScreen(
   uiState: GalleryUiState,
+  favoriteIds: Set<String>,
   onCategorySelect: (WallpaperCategory) -> Unit,
   onResolutionSelect: (ResolutionFilter) -> Unit,
   onSortOrderSelect: (SortOrder) -> Unit,
+  onSourceSelect: (WallpaperSource) -> Unit,
   onSearchInputChange: (String) -> Unit,
   onSearchSubmit: () -> Unit,
   onClearSearch: () -> Unit,
   onShuffleClick: () -> Unit,
   onOpenSettings: () -> Unit,
   onWallpaperClick: (WallpaperItem) -> Unit,
+  onToggleFavorite: (WallpaperItem) -> Unit,
   onLoadMore: () -> Unit,
   onRetry: () -> Unit,
 ) {
@@ -127,14 +133,24 @@ fun DiscoverScreen(
       val layoutInfo = gridState.layoutInfo
       val totalItems = layoutInfo.totalItemsCount
       val lastVisible = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
-      totalItems > 0 && lastVisible >= totalItems - 6
+      totalItems >= 6 && lastVisible >= totalItems - 5
     }
   }
 
-  LaunchedEffect(shouldLoadMore) {
+  LaunchedEffect(shouldLoadMore, uiState.wallpapers.size) {
     if (shouldLoadMore && !uiState.isLoading && !uiState.isLoadingMore && uiState.hasMore) {
       onLoadMore()
     }
+  }
+
+  LaunchedEffect(
+    uiState.selectedCategory,
+    uiState.resolutionFilter,
+    uiState.sortOrder,
+    uiState.selectedSource,
+    uiState.activeQuery,
+  ) {
+    gridState.scrollToItem(0)
   }
 
   Scaffold(
@@ -173,12 +189,14 @@ fun DiscoverScreen(
         onCategorySelect = onCategorySelect,
       )
 
-      // Resolution & Sort Toolbar
+      // Resolution, Source & Sort Toolbar
       FilterSortBar(
         resolutionFilter = uiState.resolutionFilter,
         sortOrder = uiState.sortOrder,
+        selectedSource = uiState.selectedSource,
         onResolutionSelect = onResolutionSelect,
         onSortOrderSelect = onSortOrderSelect,
+        onSourceSelect = onSourceSelect,
       )
 
       // Main Content Area
@@ -217,15 +235,20 @@ fun DiscoverScreen(
                     if (index == 0) StaggeredGridItemSpan.FullLine else StaggeredGridItemSpan.SingleLane
                   },
                 ) { index, item ->
+                  val isFav = item.id in favoriteIds
                   if (index == 0) {
                     FeaturedSpotlightCard(
                       item = item,
+                      isFavorite = isFav,
                       onClick = { onWallpaperClick(item) },
+                      onToggleFavorite = { onToggleFavorite(item) },
                     )
                   } else {
                     WallpaperGridCard(
                       item = item,
+                      isFavorite = isFav,
                       onClick = { onWallpaperClick(item) },
+                      onToggleFavorite = { onToggleFavorite(item) },
                     )
                   }
                 }
@@ -452,116 +475,156 @@ private fun CategoryChipsRow(
 private fun FilterSortBar(
   resolutionFilter: ResolutionFilter,
   sortOrder: SortOrder,
+  selectedSource: WallpaperSource,
   onResolutionSelect: (ResolutionFilter) -> Unit,
   onSortOrderSelect: (SortOrder) -> Unit,
+  onSourceSelect: (WallpaperSource) -> Unit,
 ) {
-  var showResolutionMenu by remember { mutableStateOf(false) }
   var showSortMenu by remember { mutableStateOf(false) }
+  var showSourceMenu by remember { mutableStateOf(false) }
 
-  Row(
-    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+  LazyRow(
+    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {
-    Box {
-      FilterChip(
-        selected = true,
-        onClick = { showResolutionMenu = true },
-        modifier = Modifier.testTag("resolution_filter_chip"),
-        label = {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = resolutionFilter.shortLabel, style = MaterialTheme.typography.labelMedium)
-            Icon(
-              imageVector = Icons.Rounded.ArrowDropDown,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
+    item {
+      Box {
+        FilterChip(
+          selected = selectedSource != WallpaperSource.AUTO,
+          onClick = { showSourceMenu = true },
+          modifier = Modifier.testTag("source_filter_chip"),
+          shape = RoundedCornerShape(14.dp),
+          label = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(text = selectedSource.label, style = MaterialTheme.typography.labelMedium)
+              Icon(
+                imageVector = Icons.Rounded.ArrowDropDown,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          },
+          colors =
+            FilterChipDefaults.filterChipColors(
+              selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+              selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer,
+            ),
+        )
+
+        DropdownMenu(
+          expanded = showSourceMenu,
+          onDismissRequest = { showSourceMenu = false },
+        ) {
+          WallpaperSource.entries.forEach { option ->
+            DropdownMenuItem(
+              text = { Text(option.label) },
+              onClick = {
+                showSourceMenu = false
+                onSourceSelect(option)
+              },
+              trailingIcon =
+                if (option == selectedSource) {
+                  {
+                    Icon(
+                      imageVector = Icons.Rounded.Check,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                } else {
+                  null
+                },
             )
           }
-        },
-        leadingIcon = {
-          Icon(
-            imageVector = Icons.Rounded.HighQuality,
-            contentDescription = null,
-            modifier = Modifier.size(16.dp),
-          )
-        },
-        colors =
-          FilterChipDefaults.filterChipColors(
-            selectedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-            selectedLabelColor = MaterialTheme.colorScheme.onSurface,
-            selectedLeadingIconColor = MaterialTheme.colorScheme.tertiary,
-          ),
-      )
-
-      DropdownMenu(
-        expanded = showResolutionMenu,
-        onDismissRequest = { showResolutionMenu = false },
-      ) {
-        ResolutionFilter.entries.forEach { option ->
-          DropdownMenuItem(
-            text = { Text(option.label) },
-            onClick = {
-              showResolutionMenu = false
-              onResolutionSelect(option)
-            },
-            trailingIcon =
-              if (option == resolutionFilter) {
-                {
-                  Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                  )
-                }
-              } else {
-                null
-              },
-          )
         }
       }
     }
 
-    Box {
+    items(ResolutionFilter.entries) { option ->
+      val selected = resolutionFilter == option
       FilterChip(
-        selected = false,
-        onClick = { showSortMenu = true },
-        modifier = Modifier.testTag("sort_filter_chip"),
+        selected = selected,
+        onClick = { onResolutionSelect(option) },
+        modifier = Modifier.testTag("resolution_${option.name.lowercase()}"),
         label = {
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(text = sortOrder.label, style = MaterialTheme.typography.labelMedium)
-            Icon(
-              imageVector = Icons.Rounded.ArrowDropDown,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
+          Text(text = option.shortLabel, style = MaterialTheme.typography.labelMedium)
+        },
+        leadingIcon =
+          if (selected) {
+            {
+              Icon(
+                imageVector = Icons.Rounded.HighQuality,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+              )
+            }
+          } else {
+            null
+          },
+        shape = RoundedCornerShape(14.dp),
+        colors =
+          FilterChipDefaults.filterChipColors(
+            containerColor = MaterialTheme.colorScheme.surface,
+            labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            selectedContainerColor = MaterialTheme.colorScheme.tertiaryContainer,
+            selectedLabelColor = MaterialTheme.colorScheme.onTertiaryContainer,
+            selectedLeadingIconColor = MaterialTheme.colorScheme.tertiary,
+          ),
+        border =
+          FilterChipDefaults.filterChipBorder(
+            enabled = true,
+            selected = selected,
+            borderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            selectedBorderColor = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.65f),
+          ),
+      )
+    }
+
+    item {
+      Box {
+        FilterChip(
+          selected = false,
+          onClick = { showSortMenu = true },
+          modifier = Modifier.testTag("sort_filter_chip"),
+          shape = RoundedCornerShape(14.dp),
+          label = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(text = sortOrder.label, style = MaterialTheme.typography.labelMedium)
+              Icon(
+                imageVector = Icons.Rounded.ArrowDropDown,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+            }
+          },
+        )
+
+        DropdownMenu(
+          expanded = showSortMenu,
+          onDismissRequest = { showSortMenu = false },
+        ) {
+          SortOrder.entries.forEach { option ->
+            DropdownMenuItem(
+              text = { Text(option.label) },
+              onClick = {
+                showSortMenu = false
+                onSortOrderSelect(option)
+              },
+              trailingIcon =
+                if (option == sortOrder) {
+                  {
+                    Icon(
+                      imageVector = Icons.Rounded.Check,
+                      contentDescription = null,
+                      tint = MaterialTheme.colorScheme.primary,
+                    )
+                  }
+                } else {
+                  null
+                },
             )
           }
-        },
-      )
-
-      DropdownMenu(
-        expanded = showSortMenu,
-        onDismissRequest = { showSortMenu = false },
-      ) {
-        SortOrder.entries.forEach { option ->
-          DropdownMenuItem(
-            text = { Text(option.label) },
-            onClick = {
-              showSortMenu = false
-              onSortOrderSelect(option)
-            },
-            trailingIcon =
-              if (option == sortOrder) {
-                {
-                  Icon(
-                    imageVector = Icons.Rounded.Check,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                  )
-                }
-              } else {
-                null
-              },
-          )
         }
       }
     }
@@ -571,7 +634,9 @@ private fun FilterSortBar(
 @Composable
 private fun FeaturedSpotlightCard(
   item: WallpaperItem,
+  isFavorite: Boolean,
   onClick: () -> Unit,
+  onToggleFavorite: () -> Unit,
 ) {
   Surface(
     modifier =
@@ -624,6 +689,26 @@ private fun FeaturedSpotlightCard(
         }
       }
 
+      IconButton(
+        onClick = onToggleFavorite,
+        modifier = Modifier.align(Alignment.TopEnd).testTag("favorite_toggle_${item.id}"),
+      ) {
+        Box(
+          modifier =
+            Modifier.size(34.dp)
+              .clip(CircleShape)
+              .background(Color.Black.copy(alpha = 0.56f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            contentDescription = if (isFavorite) "Remove ${item.title} from favorites" else "Add ${item.title} to favorites",
+            tint = if (isFavorite) Color(0xFFF43F5E) else Color.White,
+            modifier = Modifier.size(19.dp),
+          )
+        }
+      }
+
       Row(
         modifier = Modifier.fillMaxWidth().align(Alignment.BottomStart).padding(16.dp),
         verticalAlignment = Alignment.Bottom,
@@ -669,9 +754,11 @@ private fun FeaturedSpotlightCard(
 @Composable
 private fun WallpaperGridCard(
   item: WallpaperItem,
+  isFavorite: Boolean,
   onClick: () -> Unit,
+  onToggleFavorite: () -> Unit,
 ) {
-  val cardAspect = item.aspectRatio.coerceIn(0.62f, 1.35f)
+  val cardAspect = item.aspectRatio.coerceIn(0.56f, 1.35f)
   Surface(
     modifier =
       Modifier.fillMaxWidth()
@@ -698,13 +785,33 @@ private fun WallpaperGridCard(
               Brush.verticalGradient(
                 colors =
                   listOf(
-                    Color.Transparent,
+                    Color.Black.copy(alpha = 0.2f),
                     Color.Transparent,
                     Color.Black.copy(alpha = 0.76f),
                   ),
               ),
             ),
       )
+
+      IconButton(
+        onClick = onToggleFavorite,
+        modifier = Modifier.align(Alignment.TopStart).testTag("favorite_toggle_${item.id}"),
+      ) {
+        Box(
+          modifier =
+            Modifier.size(32.dp)
+              .clip(CircleShape)
+              .background(Color.Black.copy(alpha = 0.54f)),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+            contentDescription = if (isFavorite) "Remove ${item.title} from favorites" else "Add ${item.title} to favorites",
+            tint = if (isFavorite) Color(0xFFF43F5E) else Color.White,
+            modifier = Modifier.size(18.dp),
+          )
+        }
+      }
 
       Surface(
         modifier = Modifier.align(Alignment.TopEnd).padding(10.dp),

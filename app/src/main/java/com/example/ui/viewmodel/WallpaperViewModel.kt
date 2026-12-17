@@ -6,26 +6,38 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.R
 import com.example.data.model.CropMode
 import com.example.data.model.ResolutionFilter
 import com.example.data.model.SortOrder
 import com.example.data.model.WallpaperCategory
 import com.example.data.model.WallpaperItem
+import com.example.data.model.WallpaperSource
 import com.example.data.model.WallpaperTarget
 import com.example.data.preferences.UserPreferences
 import com.example.data.preferences.UserPreferencesRepository
+import com.example.data.repository.FavoritesRepository
+import com.example.data.repository.FavoritesUiState
 import com.example.data.repository.WallpaperRepository
 import com.example.data.wallpaper.WallpaperApplier
+import com.example.data.wallpaper.WallpaperRotationWorker
+import com.example.data.wallpaper.WallpaperScheduler
 import com.example.ui.theme.ThemeMode
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FirebaseFirestore
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -41,6 +53,7 @@ data class GalleryUiState(
   val selectedCategory: WallpaperCategory = WallpaperCategory.FEATURED,
   val resolutionFilter: ResolutionFilter = ResolutionFilter.FOUR_K,
   val sortOrder: SortOrder = SortOrder.TOPLIST,
+  val selectedSource: WallpaperSource = WallpaperSource.AUTO,
   val searchInput: String = "",
   val activeQuery: String = "",
   val currentPage: Int = 1,
@@ -56,7 +69,11 @@ data class DetailUiState(
   val pendingSafFileName: String? = null,
 )
 
-class WallpaperViewModel(application: Application) : AndroidViewModel(application) {
+class WallpaperViewModel(
+  application: Application,
+  private val userId: String,
+  private val favoritesRepository: FavoritesRepository,
+) : AndroidViewModel(application) {
   private val repository = WallpaperRepository()
   private val prefsRepository = UserPreferencesRepository(application.applicationContext)
 
@@ -67,13 +84,50 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
       initialValue = UserPreferences(),
     )
 
+  val favoritesState: StateFlow<FavoritesUiState> =
+    favoritesRepository.observeFavorites(userId).stateIn(
+      scope = viewModelScope,
+      started = SharingStarted.WhileSubscribed(5_000),
+      initialValue = FavoritesUiState.Loading,
+    )
+
+  val favoriteItems: StateFlow<List<WallpaperItem>> =
+    favoritesState
+      .map { state ->
+        when (state) {
+          is FavoritesUiState.Success -> state.items.map { it.toWallpaperItem() }
+          else -> emptyList()
+        }
+      }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptyList(),
+      )
+
+  val favoriteIds: StateFlow<Set<String>> =
+    favoriteItems
+      .map { list -> list.mapTo(HashSet()) { it.id } }
+      .stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = emptySet(),
+      )
+
   private val _galleryState = MutableStateFlow(GalleryUiState())
   val galleryState: StateFlow<GalleryUiState> = _galleryState.asStateFlow()
 
   private val _detailState = MutableStateFlow(DetailUiState())
   val detailState: StateFlow<DetailUiState> = _detailState.asStateFlow()
 
+  private val _isRotatingNow = MutableStateFlow(false)
+  val isRotatingNow: StateFlow<Boolean> = _isRotatingNow.asStateFlow()
+
+  private val _snackbarMessage = MutableStateFlow<String?>(null)
+  val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
   private var loadJob: Job? = null
+  private var loadMoreJob: Job? = null
   private var randomSeed: String = UUID.randomUUID().toString().take(6)
 
   init {
@@ -81,6 +135,16 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
       val initialPrefs = prefsRepository.preferencesFlow.first()
       _galleryState.update { it.copy(resolutionFilter = initialPrefs.defaultResolution) }
       fetchFirstPage()
+    }
+
+    viewModelScope.launch {
+      favoritesState.collect { state ->
+        if (state is FavoritesUiState.Success) {
+          val items = state.items.map { it.toWallpaperItem() }
+          repository.cacheWallpapers(items)
+          prefsRepository.updateCachedFavorites(items)
+        }
+      }
     }
   }
 
@@ -113,6 +177,12 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
     fetchFirstPage()
   }
 
+  fun selectSource(source: WallpaperSource) {
+    if (_galleryState.value.selectedSource == source) return
+    _galleryState.update { it.copy(selectedSource = source) }
+    fetchFirstPage()
+  }
+
   fun shuffleWallpapers() {
     randomSeed = UUID.randomUUID().toString().take(6)
     _galleryState.update { it.copy(sortOrder = SortOrder.RANDOM) }
@@ -140,6 +210,7 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
 
   private fun fetchFirstPage() {
     loadJob?.cancel()
+    loadMoreJob?.cancel()
     val state = _galleryState.value
     loadJob =
       viewModelScope.launch {
@@ -157,6 +228,7 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
             category = state.selectedCategory,
             resolutionFilter = state.resolutionFilter,
             sortOrder = state.sortOrder,
+            source = state.selectedSource,
             page = 1,
             randomSeed = randomSeed,
           )
@@ -189,40 +261,171 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
     if (state.isLoading || state.isLoadingMore || !state.hasMore) return
 
     val nextPage = state.currentPage + 1
-    viewModelScope.launch {
-      _galleryState.update { it.copy(isLoadingMore = true) }
-      val result =
-        repository.fetchWallpapers(
-          query = state.activeQuery,
-          category = state.selectedCategory,
-          resolutionFilter = state.resolutionFilter,
-          sortOrder = state.sortOrder,
-          page = nextPage,
-          randomSeed = randomSeed,
-        )
-      result
-        .onSuccess { pageResult ->
-          val existingIds = _galleryState.value.wallpapers.mapTo(HashSet()) { it.id }
-          val uniqueNew = pageResult.items.filter { it.id !in existingIds }
-          _galleryState.update {
-            it.copy(
-              wallpapers = it.wallpapers + uniqueNew,
-              isLoadingMore = false,
-              hasMore = pageResult.hasMore && uniqueNew.isNotEmpty(),
-              currentPage = nextPage,
-              activeSource = pageResult.activeSource,
-            )
+    loadMoreJob?.cancel()
+    loadMoreJob =
+      viewModelScope.launch {
+        _galleryState.update { it.copy(isLoadingMore = true) }
+        val result =
+          repository.fetchWallpapers(
+            query = state.activeQuery,
+            category = state.selectedCategory,
+            resolutionFilter = state.resolutionFilter,
+            sortOrder = state.sortOrder,
+            source = state.selectedSource,
+            page = nextPage,
+            randomSeed = randomSeed,
+          )
+        result
+          .onSuccess { pageResult ->
+            val current = _galleryState.value
+            if (
+              current.selectedCategory != state.selectedCategory ||
+                current.resolutionFilter != state.resolutionFilter ||
+                current.sortOrder != state.sortOrder ||
+                current.selectedSource != state.selectedSource ||
+                current.activeQuery != state.activeQuery
+            ) {
+              return@onSuccess
+            }
+            val existingIds = current.wallpapers.mapTo(HashSet()) { it.id }
+            val uniqueNew = pageResult.items.filter { it.id !in existingIds }
+            _galleryState.update {
+              it.copy(
+                wallpapers = it.wallpapers + uniqueNew,
+                isLoadingMore = false,
+                hasMore = pageResult.hasMore && uniqueNew.isNotEmpty(),
+                currentPage = nextPage,
+                activeSource = pageResult.activeSource,
+              )
+            }
           }
-        }
-        .onFailure {
-          _galleryState.update { it.copy(isLoadingMore = false) }
-        }
-    }
+          .onFailure {
+            _galleryState.update { it.copy(isLoadingMore = false) }
+          }
+      }
   }
 
   fun getWallpaperById(id: String): WallpaperItem? {
     return repository.getCachedWallpaper(id)
       ?: _galleryState.value.wallpapers.firstOrNull { it.id == id }
+      ?: favoriteItems.value.firstOrNull { it.id == id }
+  }
+
+  fun toggleFavorite(wallpaper: WallpaperItem) {
+    val currentlyFav = wallpaper.id in favoriteIds.value
+    viewModelScope.launch {
+      val result =
+        if (currentlyFav) {
+          favoritesRepository.removeFavorite(userId, wallpaper.id)
+        } else {
+          favoritesRepository.addFavorite(userId, wallpaper)
+        }
+      result
+        .onSuccess {
+          _snackbarMessage.value =
+            if (currentlyFav) {
+              "Removed from Favorites"
+            } else {
+              "Added to Favorite Collection"
+            }
+        }
+        .onFailure { err ->
+          _snackbarMessage.value = err.localizedMessage ?: "Failed to update favorites"
+        }
+    }
+  }
+
+  fun setAutoRotateEnabled(enabled: Boolean) {
+    val ctx = getApplication<Application>().applicationContext
+    val interval = preferences.value.autoRotateIntervalHours
+    viewModelScope.launch {
+      prefsRepository.setAutoRotateEnabled(enabled)
+      WallpaperScheduler.syncSchedule(ctx, enabled, interval)
+      _snackbarMessage.value =
+        if (enabled) {
+          if (favoriteItems.value.isEmpty()) {
+            "Auto-changer armed. Add wallpapers to Favorites to start rotating."
+          } else {
+            "Auto-changer enabled (every ${interval}h)"
+          }
+        } else {
+          "Auto-changer paused"
+        }
+    }
+  }
+
+  fun setAutoRotateIntervalHours(hours: Int) {
+    val ctx = getApplication<Application>().applicationContext
+    val isEnabled = preferences.value.autoRotateEnabled
+    viewModelScope.launch {
+      prefsRepository.setAutoRotateIntervalHours(hours)
+      if (isEnabled) {
+        WallpaperScheduler.syncSchedule(ctx, true, hours)
+      }
+    }
+  }
+
+  fun setAutoRotateTarget(target: WallpaperTarget) {
+    viewModelScope.launch {
+      prefsRepository.setAutoRotateTarget(target)
+    }
+  }
+
+  fun rotateFavoriteNow() {
+    if (_isRotatingNow.value) return
+    val favorites = favoriteItems.value
+    if (favorites.isEmpty()) {
+      _snackbarMessage.value = "Add at least one wallpaper to Favorites first."
+      return
+    }
+    val ctx = getApplication<Application>().applicationContext
+    val currentPrefs = preferences.value
+    val nextWallpaper =
+      WallpaperRotationWorker.pickNextWallpaper(favorites, currentPrefs.lastRotatedWallpaperId)
+
+    viewModelScope.launch {
+      _isRotatingNow.value = true
+      val result =
+        WallpaperApplier.applyWallpaper(
+          context = ctx,
+          wallpaper = nextWallpaper,
+          target = currentPrefs.autoRotateTarget,
+          cropMode = currentPrefs.cropMode,
+        )
+      result
+        .onSuccess {
+          prefsRepository.recordLastApplied(
+            title = nextWallpaper.title,
+            thumbUrl = nextWallpaper.thumbUrl,
+            targetLabel = currentPrefs.autoRotateTarget.label,
+          )
+          prefsRepository.recordAutoRotated(
+            wallpaperId = nextWallpaper.id,
+            timestampMillis = System.currentTimeMillis(),
+          )
+          _isRotatingNow.value = false
+          _snackbarMessage.value = "Changed to ${nextWallpaper.title}"
+        }
+        .onFailure { err ->
+          _isRotatingNow.value = false
+          _snackbarMessage.value = err.localizedMessage ?: "Failed to rotate wallpaper"
+        }
+    }
+  }
+
+  fun clearSnackbarMessage() {
+    _snackbarMessage.value = null
+  }
+
+  fun signOut(auth: FirebaseAuth) {
+    val ctx = getApplication<Application>().applicationContext
+    viewModelScope.launch {
+      withContext(NonCancellable) {
+        WallpaperScheduler.cancelAll(ctx)
+        prefsRepository.clearUserSessionData()
+        auth.signOut()
+      }
+    }
   }
 
   fun applyWallpaper(
@@ -361,5 +564,23 @@ class WallpaperViewModel(application: Application) : AndroidViewModel(applicatio
 
   fun setCropMode(cropMode: CropMode) {
     viewModelScope.launch { prefsRepository.setCropMode(cropMode) }
+  }
+
+  class Factory(
+    private val application: Application,
+    private val userId: String,
+    private val auth: FirebaseAuth,
+  ) : ViewModelProvider.Factory {
+    @Suppress("UNCHECKED_CAST")
+    override fun <T : ViewModel> create(modelClass: Class<T>): T {
+      val dbId = application.getString(R.string.firestore_database_id)
+      val firestore = FirebaseFirestore.getInstance(dbId)
+      val favoritesRepository = FavoritesRepository(firestore = firestore, auth = auth)
+      return WallpaperViewModel(
+        application = application,
+        userId = userId,
+        favoritesRepository = favoritesRepository,
+      ) as T
+    }
   }
 }

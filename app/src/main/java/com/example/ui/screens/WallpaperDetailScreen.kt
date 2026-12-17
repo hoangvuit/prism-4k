@@ -35,6 +35,8 @@ import androidx.compose.material.icons.rounded.Apps
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneAndroid
@@ -100,7 +102,9 @@ fun WallpaperDetailScreen(
   wallpaper: WallpaperItem?,
   detailState: DetailUiState,
   defaultCropMode: CropMode,
+  isFavorite: Boolean,
   onBack: () -> Unit,
+  onToggleFavorite: (WallpaperItem) -> Unit,
   onApplyWallpaper: (WallpaperItem, WallpaperTarget, CropMode) -> Unit,
   onSaveWallpaper: (WallpaperItem) -> Unit,
   onCompleteSafSave: (android.net.Uri?) -> Unit,
@@ -451,6 +455,27 @@ fun WallpaperDetailScreen(
                   Text(
                     text = stringResource(R.string.set_wallpaper),
                     fontWeight = FontWeight.Bold,
+                  )
+                }
+              }
+
+              Surface(
+                onClick = { onToggleFavorite(wallpaper) },
+                shape = RoundedCornerShape(18.dp),
+                color =
+                  if (isFavorite) {
+                    Color(0xFFF43F5E).copy(alpha = 0.25f)
+                  } else {
+                    Color.White.copy(alpha = 0.16f)
+                  },
+                modifier = Modifier.size(52.dp).testTag("detail_favorite_button"),
+              ) {
+                Box(contentAlignment = Alignment.Center) {
+                  Icon(
+                    imageVector = if (isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    tint = if (isFavorite) Color(0xFFF43F5E) else Color.White,
+                    modifier = Modifier.size(22.dp),
                   )
                 }
               }

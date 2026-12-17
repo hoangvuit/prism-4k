@@ -26,11 +26,7 @@ data class CommonsImageInfo(
   val height: Int = 0,
   val size: Long = 0L,
   val mime: String? = null,
-  val extmetadata: Map<String, CommonsMetadataValue>? = null,
 )
-
-@JsonClass(generateAdapter = true)
-data class CommonsMetadataValue(val value: String? = null)
 
 interface WikimediaCommonsApi {
   @GET("w/api.php")
@@ -39,10 +35,10 @@ interface WikimediaCommonsApi {
     @Query("generator") generator: String = "search",
     @Query("gsrsearch") search: String,
     @Query("gsrnamespace") namespace: Int = 6,
-    @Query("gsrlimit") limit: Int = 30,
+    @Query("gsrlimit") limit: Int = 50,
     @Query("gsroffset") offset: Int = 0,
     @Query("prop") prop: String = "imageinfo",
-    @Query("iiprop") iiprop: String = "url|size|mime|extmetadata",
+    @Query("iiprop") iiprop: String = "url|size|mime",
     @Query("iiurlwidth") thumbWidth: Int = 900,
     @Query("format") format: String = "json",
   ): CommonsResponse

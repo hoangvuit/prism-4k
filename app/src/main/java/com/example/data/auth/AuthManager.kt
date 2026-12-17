@@ -1,0 +1,120 @@
+package com.example.data.auth
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.credentials.CredentialManager
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.NoCredentialException
+import com.example.R
+import com.google.android.libraries.identity.googleid.GetGoogleIdOption
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.GoogleAuthProvider
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.tasks.await
+
+fun FirebaseAuth.authStateFlow(): Flow<FirebaseUser?> = callbackFlow {
+  val listener = FirebaseAuth.AuthStateListener { firebaseAuth ->
+    trySend(firebaseAuth.currentUser)
+  }
+  addAuthStateListener(listener)
+  awaitClose { removeAuthStateListener(listener) }
+}
+
+tailrec fun Context?.findActivity(): Activity? =
+  when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+  }
+
+object AuthManager {
+  suspend fun attemptAutoSignIn(context: Context, auth: FirebaseAuth): FirebaseUser? {
+    if (auth.currentUser != null) return auth.currentUser
+    val activity = context.findActivity() ?: return null
+    val credentialManager = CredentialManager.create(context)
+    val webClientId = context.getString(R.string.default_web_client_id)
+
+    val googleIdOption =
+      GetGoogleIdOption.Builder()
+        .setFilterByAuthorizedAccounts(true)
+        .setServerClientId(webClientId)
+        .setAutoSelectEnabled(true)
+        .build()
+
+    val request =
+      GetCredentialRequest.Builder()
+        .addCredentialOption(googleIdOption)
+        .build()
+
+    return try {
+      val result = credentialManager.getCredential(request = request, context = activity)
+      val credential = result.credential
+      if (credential is CustomCredential &&
+        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+      ) {
+        val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
+        val firebaseCredential =
+          GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
+        auth.signInWithCredential(firebaseCredential).await().user
+      } else {
+        null
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: NoCredentialException) {
+      null
+    } catch (_: Exception) {
+      null
+    }
+  }
+
+  suspend fun signInWithGoogleInteractive(
+    activity: Activity,
+    auth: FirebaseAuth,
+  ): Result<FirebaseUser> {
+    val credentialManager = CredentialManager.create(activity)
+    val webClientId = activity.getString(R.string.default_web_client_id)
+
+    val signInOption =
+      GetSignInWithGoogleOption.Builder(webClientId)
+        .build()
+
+    val request =
+      GetCredentialRequest.Builder()
+        .addCredentialOption(signInOption)
+        .build()
+
+    return try {
+      val result = credentialManager.getCredential(request = request, context = activity)
+      val credential = result.credential
+      if (credential is CustomCredential &&
+        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+      ) {
+        val googleIdTokenCredential = GoogleIdTokenCredential.createFrom(credential.data)
+        val firebaseCredential =
+          GoogleAuthProvider.getCredential(googleIdTokenCredential.idToken, null)
+        val user =
+          auth.signInWithCredential(firebaseCredential).await().user
+            ?: return Result.failure(IllegalStateException("Google Sign-In returned no user."))
+        Result.success(user)
+      } else {
+        Result.failure(IllegalStateException("Unsupported credential type received."))
+      }
+    } catch (e: CancellationException) {
+      throw e
+    } catch (_: GetCredentialCancellationException) {
+      Result.failure(IllegalStateException("Sign-in cancelled"))
+    } catch (e: Exception) {
+      Result.failure(e)
+    }
+  }
+}

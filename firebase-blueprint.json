@@ -1,0 +1,94 @@
+{
+  "entities": {
+    "FavoriteWallpaper": {
+      "title": "FavoriteWallpaper",
+      "description": "A 4K wallpaper saved in a user's synced Favorite Collection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the collection owner."
+        },
+        "wallpaperId": {
+          "type": "string",
+          "description": "Stable upstream wallpaper identifier."
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the wallpaper."
+        },
+        "sourceName": {
+          "type": "string",
+          "description": "Upstream wallpaper source label."
+        },
+        "thumbUrl": {
+          "type": "string",
+          "description": "Thumbnail HTTPS URL."
+        },
+        "fullUrl": {
+          "type": "string",
+          "description": "Full-resolution HTTPS URL."
+        },
+        "width": {
+          "type": "integer",
+          "description": "Image width in pixels."
+        },
+        "height": {
+          "type": "integer",
+          "description": "Image height in pixels."
+        },
+        "fileSizeBytes": {
+          "type": "integer",
+          "description": "Optional file size in bytes."
+        },
+        "category": {
+          "type": "string",
+          "description": "Category label."
+        },
+        "colors": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "Dominant hex palette swatches."
+        },
+        "author": {
+          "type": "string",
+          "description": "Optional photographer or attribution."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when favorited."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last metadata update."
+        }
+      },
+      "required": [
+        "userId",
+        "wallpaperId",
+        "title",
+        "sourceName",
+        "thumbUrl",
+        "fullUrl",
+        "width",
+        "height",
+        "fileSizeBytes",
+        "category",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/favorites/{favoriteId}": {
+      "schema": {
+        "$ref": "#/entities/FavoriteWallpaper"
+      },
+      "description": "Owner-isolated user favorite wallpapers collection."
+    }
+  }
+}

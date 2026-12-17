@@ -57,4 +57,12 @@ object NetworkModule {
       .addConverterFactory(MoshiConverterFactory.create(moshi))
       .build()
       .create(NasaImagesApi::class.java)
+
+  val bingBackdropApi: BingBackdropApi =
+    Retrofit.Builder()
+      .baseUrl("https://www.bing.com/")
+      .client(okHttpClient)
+      .addConverterFactory(MoshiConverterFactory.create(moshi))
+      .build()
+      .create(BingBackdropApi::class.java)
 }

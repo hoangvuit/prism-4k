@@ -46,17 +46,37 @@ data class WallpaperItem(
           String.format("%.1f MB", fileSizeBytes / 1_048_576f)
         else -> "${(fileSizeBytes / 1024L).coerceAtLeast(1L)} KB"
       }
+
+  fun matchesResolution(filter: ResolutionFilter): Boolean {
+    if (width <= 0 || height <= 0) return true
+    return when (filter) {
+      ResolutionFilter.FOUR_K -> maxOf(width, height) >= 3840 && minOf(width, height) >= 2160
+      ResolutionFilter.QHD -> maxOf(width, height) >= 2560 && minOf(width, height) >= 1440
+      ResolutionFilter.PORTRAIT_QHD -> height > width && height >= 1920
+    }
+  }
 }
 
-enum class WallpaperCategory(val label: String, val query: String, val commonsQuery: String) {
-  FEATURED("All 4K", "", "landscape photography sunset mountains"),
-  NATURE("Nature", "nature landscape mountain forest", "mountain alpine forest landscape"),
-  COSMOS("Cosmos", "nebula galaxy space cosmos", "nebula galaxy stars telescope"),
-  MINIMAL("Minimal", "minimalist abstract geometry", "minimalist architecture geometric"),
-  ARCHITECTURE("Architecture", "architecture modern building skyline", "modern architecture skyline"),
-  NEON("Neon Night", "cyberpunk neon city night", "city night neon lights skyline"),
-  OCEAN("Ocean", "ocean waves aerial coast", "ocean aerial waves coastline"),
-  AMOLED("Dark Studio", "dark black abstract oled", "dark night sky stars aurora"),
+enum class WallpaperSource(val label: String) {
+  AUTO("All Sources"),
+  BACKDROPS("Backdrops UHD"),
+  WALLHAVEN("Wallhaven"),
+  COMMONS("Commons UHD"),
+}
+
+enum class WallpaperCategory(
+  val label: String,
+  val query: String,
+  val commonsQuery: String,
+) {
+  FEATURED("All 4K", "", "landscape mountain sunset"),
+  NATURE("Nature", "nature", "mountain forest valley"),
+  COSMOS("Cosmos", "space", "nebula galaxy stars"),
+  MINIMAL("Minimal", "minimalism", "minimalist geometric abstract"),
+  ARCHITECTURE("Architecture", "architecture", "modern architecture skyscraper"),
+  NEON("Neon Night", "cyberpunk", "neon night city lights"),
+  OCEAN("Ocean", "ocean", "ocean waves coastline"),
+  AMOLED("Dark Studio", "dark", "night sky aurora dark"),
 }
 
 enum class ResolutionFilter(
@@ -66,7 +86,7 @@ enum class ResolutionFilter(
   val ratios: String?,
 ) {
   FOUR_K("4K UHD (3840×2160+)", "4K UHD+", "3840x2160", null),
-  PORTRAIT_QHD("Phone Portrait", "9:16 Phone", "1440x2560", "9x16,10x16,9x18"),
+  PORTRAIT_QHD("Phone Portrait (9:16)", "9:16 Phone", "1440x2560", "portrait"),
   QHD("2K QHD (2560×1440+)", "2K QHD+", "2560x1440", null),
 }
 

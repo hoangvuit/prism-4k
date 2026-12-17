@@ -4,8 +4,13 @@ import com.example.data.model.ResolutionFilter
 import com.example.data.model.SortOrder
 import com.example.data.model.WallpaperCategory
 import com.example.data.model.WallpaperItem
+import com.example.data.model.WallpaperSource
+import com.example.data.remote.BingBackdropApi
+import com.example.data.remote.NasaImagesApi
 import com.example.data.remote.NetworkModule
+import com.example.data.remote.WallhavenApi
 import com.example.data.remote.WallhavenDto
+import com.example.data.remote.WikimediaCommonsApi
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -19,11 +24,12 @@ data class WallpaperPageResult(
   val activeSource: String,
 )
 
-class WallpaperRepository {
-  private val wallhavenApi = NetworkModule.wallhavenApi
-  private val commonsApi = NetworkModule.wikimediaCommonsApi
-  private val nasaApi = NetworkModule.nasaImagesApi
-
+class WallpaperRepository(
+  private val wallhavenApi: WallhavenApi = NetworkModule.wallhavenApi,
+  private val commonsApi: WikimediaCommonsApi = NetworkModule.wikimediaCommonsApi,
+  private val nasaApi: NasaImagesApi = NetworkModule.nasaImagesApi,
+  private val bingBackdropApi: BingBackdropApi = NetworkModule.bingBackdropApi,
+) {
   private val itemCache = ConcurrentHashMap<String, WallpaperItem>()
 
   fun getCachedWallpaper(id: String): WallpaperItem? = itemCache[id]
@@ -37,44 +43,60 @@ class WallpaperRepository {
     category: WallpaperCategory,
     resolutionFilter: ResolutionFilter,
     sortOrder: SortOrder,
+    source: WallpaperSource = WallpaperSource.AUTO,
     page: Int,
     randomSeed: String? = null,
   ): Result<WallpaperPageResult> =
     withContext(Dispatchers.IO) {
-      val effectiveQuery =
-        query.trim().ifBlank { category.query }.takeIf { it.isNotBlank() }
+      val trimmedQuery = query.trim()
+      val isCustomSearch = trimmedQuery.isNotEmpty()
+      val wallhavenQuery = trimmedQuery.ifBlank { category.query }.takeIf { it.isNotBlank() }
 
-      // For Cosmos / Space, optionally enrich or fallback seamlessly with NASA 4K archive
-      if (category == WallpaperCategory.COSMOS && query.isBlank() && page == 1) {
-        val wallhavenResult =
-          runCatching {
-            fetchFromWallhaven(
-              query = effectiveQuery,
-              category = category,
-              resolutionFilter = resolutionFilter,
-              sortOrder = sortOrder,
-              page = page,
-              randomSeed = randomSeed,
-            )
-          }
-        if (wallhavenResult.isSuccess && wallhavenResult.getOrThrow().items.isNotEmpty()) {
-          val result = wallhavenResult.getOrThrow()
-          cacheWallpapers(result.items)
-          return@withContext Result.success(result)
+      when (source) {
+
+        WallpaperSource.BACKDROPS -> {
+          val attempt =
+            runCatching {
+              fetchFromBingBackdrops(trimmedQuery, category, resolutionFilter, sortOrder, page)
+            }
+          return@withContext attempt.onSuccess { cacheWallpapers(it.items) }
         }
-        val nasaResult = runCatching { fetchFromNasa("nebula galaxy cosmos", page) }
-        if (nasaResult.isSuccess && nasaResult.getOrThrow().items.isNotEmpty()) {
-          val result = nasaResult.getOrThrow()
-          cacheWallpapers(result.items)
-          return@withContext Result.success(result)
+
+        WallpaperSource.WALLHAVEN -> {
+          val attempt =
+            runCatching {
+              fetchFromWallhaven(
+                query = wallhavenQuery,
+                isCustomSearch = isCustomSearch,
+                category = category,
+                resolutionFilter = resolutionFilter,
+                sortOrder = sortOrder,
+                page = page,
+                randomSeed = randomSeed,
+              )
+            }
+          return@withContext attempt.onSuccess { cacheWallpapers(it.items) }
         }
+
+        WallpaperSource.COMMONS -> {
+          val attempt =
+            runCatching {
+              val baseTerms = trimmedQuery.ifBlank { category.commonsQuery }
+              fetchFromCommons(baseTerms, category.label, resolutionFilter, sortOrder, page)
+            }
+          return@withContext attempt.onSuccess { cacheWallpapers(it.items) }
+        }
+
+        WallpaperSource.AUTO -> Unit
       }
 
-      // Primary: Wallhaven 4K API
+      // AUTO mode:
+      // 1) Wallhaven 4K API
       val wallhavenAttempt =
         runCatching {
           fetchFromWallhaven(
-            query = effectiveQuery,
+            query = wallhavenQuery,
+            isCustomSearch = isCustomSearch,
             category = category,
             resolutionFilter = resolutionFilter,
             sortOrder = sortOrder,
@@ -82,67 +104,193 @@ class WallpaperRepository {
             randomSeed = randomSeed,
           )
         }
-
       if (wallhavenAttempt.isSuccess && wallhavenAttempt.getOrThrow().items.isNotEmpty()) {
         val result = wallhavenAttempt.getOrThrow()
         cacheWallpapers(result.items)
         return@withContext Result.success(result)
       }
 
-      // Secondary resilient fallback: Wikimedia Commons High-Res Bitmaps (2560px+ / 4K+)
+      // 3) Bing UHD Backdrops (3840x2160 daily curated backdrops, zero key) when Featured or matching
+      if (page == 1 && !isCustomSearch && (category == WallpaperCategory.FEATURED || category == WallpaperCategory.NATURE)) {
+        val backdropsAttempt =
+          runCatching {
+            fetchFromBingBackdrops(trimmedQuery, category, resolutionFilter, sortOrder, page)
+          }
+        if (backdropsAttempt.isSuccess && backdropsAttempt.getOrThrow().items.isNotEmpty()) {
+          val result = backdropsAttempt.getOrThrow()
+          cacheWallpapers(result.items)
+          return@withContext Result.success(result)
+        }
+      }
+
+      // 4) Wikimedia Commons High-Res Bitmaps strictly matching category & resolutionFilter
       val commonsAttempt =
         runCatching {
-          val commonsQuery = query.trim().ifBlank { category.commonsQuery }
-          fetchFromCommons(commonsQuery, category.label, page)
+          val baseTerms = trimmedQuery.ifBlank { category.commonsQuery }
+          fetchFromCommons(
+            searchTerms = baseTerms,
+            categoryLabel = category.label,
+            resolutionFilter = resolutionFilter,
+            sortOrder = sortOrder,
+            page = page,
+          )
         }
-
       if (commonsAttempt.isSuccess && commonsAttempt.getOrThrow().items.isNotEmpty()) {
         val result = commonsAttempt.getOrThrow()
         cacheWallpapers(result.items)
         return@withContext Result.success(result)
       }
 
-      // Tertiary fallback for any query: NASA High-Res Space Imagery
-      val nasaAttempt =
-        runCatching {
-          val nasaQuery = query.trim().ifBlank { "earth space nebula" }
-          fetchFromNasa(nasaQuery, page)
-        }
+      // 5) NASA High-Res Space Imagery (for Cosmos or explicit space queries)
+      val isSpaceContext =
+        category == WallpaperCategory.COSMOS ||
+          trimmedQuery.contains("space", ignoreCase = true) ||
+          trimmedQuery.contains("galaxy", ignoreCase = true) ||
+          trimmedQuery.contains("nebula", ignoreCase = true) ||
+          trimmedQuery.contains("planet", ignoreCase = true) ||
+          trimmedQuery.contains("nasa", ignoreCase = true)
 
-      if (nasaAttempt.isSuccess && nasaAttempt.getOrThrow().items.isNotEmpty()) {
-        val result = nasaAttempt.getOrThrow()
-        cacheWallpapers(result.items)
-        return@withContext Result.success(result)
+      if (isSpaceContext && resolutionFilter != ResolutionFilter.PORTRAIT_QHD) {
+        val nasaAttempt =
+          runCatching {
+            val nasaQuery = trimmedQuery.ifBlank { "nebula galaxy cosmos" }
+            fetchFromNasa(nasaQuery, page)
+          }
+        if (nasaAttempt.isSuccess && nasaAttempt.getOrThrow().items.isNotEmpty()) {
+          val result = nasaAttempt.getOrThrow()
+          cacheWallpapers(result.items)
+          return@withContext Result.success(result)
+        }
       }
 
       val failure =
         wallhavenAttempt.exceptionOrNull()
           ?: commonsAttempt.exceptionOrNull()
-          ?: nasaAttempt.exceptionOrNull()
-          ?: IllegalStateException("Unable to load 4K wallpapers. Check your connection.")
+          ?: IllegalStateException(
+            "No ${resolutionFilter.shortLabel} wallpapers found for this filter. Try switching to 2K QHD+ or another category.",
+          )
       Result.failure(failure)
+    }
+
+  private suspend fun fetchFromBingBackdrops(
+    customQuery: String,
+    category: WallpaperCategory,
+    resolutionFilter: ResolutionFilter,
+    sortOrder: SortOrder,
+    page: Int,
+  ): WallpaperPageResult =
+    coroutineScope {
+      if (page > 1) {
+        return@coroutineScope WallpaperPageResult(
+          items = emptyList(),
+          hasMore = false,
+          activeSource = "Backdrops UHD",
+        )
+      }
+
+      val batch1 = async { bingBackdropApi.getUhdBackdrops(index = 0, count = 8) }
+      val batch2 = async { runCatching { bingBackdropApi.getUhdBackdrops(index = 8, count = 8) }.getOrNull() }
+      val combined = (batch1.await().images + batch2.await()?.images.orEmpty()).distinctBy { it.urlbase }
+
+      val mapped =
+        combined.mapNotNull { img ->
+          if (img.urlbase.isBlank()) return@mapNotNull null
+          val isPortrait = resolutionFilter == ResolutionFilter.PORTRAIT_QHD
+          val fullUrl =
+            if (isPortrait) {
+              "https://www.bing.com${img.urlbase}_1080x1920.jpg"
+            } else {
+              "https://www.bing.com${img.urlbase}_UHD.jpg"
+            }
+          val thumbUrl =
+            if (isPortrait) {
+              "https://www.bing.com${img.urlbase}_720x1280.jpg"
+            } else {
+              "https://www.bing.com${img.urlbase}_1920x1080.jpg"
+            }
+
+          val cleanTitle = img.title.ifBlank { img.copyright.substringBefore("(").trim() }.take(52)
+          val author =
+            img.copyright
+              .substringAfter("(", "")
+              .substringBefore(")", "")
+              .trim()
+              .takeIf { it.isNotBlank() }
+
+          WallpaperItem(
+            id = "bd_${img.startdate}_${img.urlbase.hashCode()}",
+            title = cleanTitle.ifBlank { "UHD Daily Backdrop" },
+            sourceName = "Backdrops UHD",
+            thumbUrl = thumbUrl,
+            fullUrl = fullUrl,
+            width = if (isPortrait) 1080 else 3840,
+            height = if (isPortrait) 1920 else 2160,
+            category = category.label,
+            author = author,
+          )
+        }
+
+      val filterTerm = customQuery.ifBlank { category.query }
+      val filtered =
+        if (filterTerm.isBlank() || category == WallpaperCategory.FEATURED && customQuery.isBlank()) {
+          mapped
+        } else {
+          val matches =
+            mapped.filter {
+              it.title.contains(filterTerm, ignoreCase = true) ||
+                (it.author?.contains(filterTerm, ignoreCase = true) == true)
+            }
+          matches.ifEmpty { mapped }
+        }
+
+      val sorted = if (sortOrder == SortOrder.RANDOM) filtered.shuffled() else filtered
+      WallpaperPageResult(
+        items = sorted,
+        hasMore = false,
+        activeSource = "Backdrops UHD",
+      )
     }
 
   private suspend fun fetchFromWallhaven(
     query: String?,
+    isCustomSearch: Boolean,
     category: WallpaperCategory,
     resolutionFilter: ResolutionFilter,
     sortOrder: SortOrder,
     page: Int,
     randomSeed: String?,
   ): WallpaperPageResult {
-    val response =
+    val categoriesParam = if (isCustomSearch) "110" else "100"
+    val topRangeParam = if (sortOrder == SortOrder.TOPLIST) "1y" else null
+    val seedParam = if (sortOrder == SortOrder.RANDOM) randomSeed else null
+
+    var response =
       wallhavenApi.searchWallpapers(
         query = query,
-        categories = "110",
+        categories = categoriesParam,
         purity = "100",
         atleast = resolutionFilter.atleast,
         ratios = resolutionFilter.ratios,
         sorting = sortOrder.apiValue,
-        topRange = if (sortOrder == SortOrder.TOPLIST) "1M" else null,
+        topRange = topRangeParam,
         page = page,
-        seed = if (sortOrder == SortOrder.RANDOM) randomSeed else null,
+        seed = seedParam,
       )
+
+    if (response.data.isEmpty() && resolutionFilter == ResolutionFilter.PORTRAIT_QHD) {
+      response =
+        wallhavenApi.searchWallpapers(
+          query = query,
+          categories = categoriesParam,
+          purity = "100",
+          atleast = "1080x1920",
+          ratios = "portrait",
+          sorting = sortOrder.apiValue,
+          topRange = topRangeParam,
+          page = page,
+          seed = seedParam,
+        )
+    }
 
     val items =
       response.data
@@ -179,32 +327,77 @@ class WallpaperRepository {
   private suspend fun fetchFromCommons(
     searchTerms: String,
     categoryLabel: String,
+    resolutionFilter: ResolutionFilter,
+    sortOrder: SortOrder,
     page: Int,
   ): WallpaperPageResult {
-    val offset = ((page - 1).coerceAtLeast(0)) * 24
-    val response =
+    val offset = ((page - 1).coerceAtLeast(0)) * 50
+    val cirusDimensionHint =
+      when (resolutionFilter) {
+        ResolutionFilter.FOUR_K -> "filewidth:>3800 fileheight:>2100"
+        ResolutionFilter.QHD -> "filewidth:>2500 fileheight:>1400"
+        ResolutionFilter.PORTRAIT_QHD -> "fileheight:>1900 portrait"
+      }
+
+    var response =
       commonsApi.searchHighResImages(
-        search = "filetype:bitmap $searchTerms",
-        limit = 30,
+        search = "filetype:bitmap $cirusDimensionHint $searchTerms",
+        limit = 50,
         offset = offset,
       )
 
-    val pages = response.query?.pages?.values.orEmpty()
-    val items =
-      pages.mapNotNull { pageEntry ->
-        val info = pageEntry.imageinfo?.firstOrNull() ?: return@mapNotNull null
-        val mime = info.mime.orEmpty()
-        if (!mime.startsWith("image/jpeg") && !mime.startsWith("image/png")) return@mapNotNull null
-        if (maxOf(info.width, info.height) < 1920) return@mapNotNull null
-        val cleanTitle =
-          pageEntry.title
-            .removePrefix("File:")
-            .substringBeforeLast(".")
-            .replace('_', ' ')
-            .take(48)
-        val artistRaw = info.extmetadata?.get("Artist")?.value.orEmpty()
-        val artistClean =
-          artistRaw.replace(Regex("<[^>]*>"), "").trim().take(40).takeIf { it.isNotBlank() }
+    var items = mapAndFilterCommonsPages(response.query?.pages?.values.orEmpty(), categoryLabel, resolutionFilter)
+
+    if (items.size < 4) {
+      val fallbackHint =
+        when (resolutionFilter) {
+          ResolutionFilter.PORTRAIT_QHD -> "$searchTerms vertical"
+          else -> searchTerms
+        }
+      response =
+        commonsApi.searchHighResImages(
+          search = "filetype:bitmap $fallbackHint",
+          limit = 50,
+          offset = offset,
+        )
+      items = mapAndFilterCommonsPages(response.query?.pages?.values.orEmpty(), categoryLabel, resolutionFilter)
+    }
+
+    val sortedItems =
+      when (sortOrder) {
+        SortOrder.TOPLIST,
+        SortOrder.VIEWS,
+        SortOrder.FAVORITES, -> items.sortedByDescending { it.width.toLong() * it.height.toLong() }
+        SortOrder.LATEST -> items.sortedByDescending { it.id }
+        SortOrder.RANDOM -> items.shuffled()
+      }
+
+    return WallpaperPageResult(
+      items = sortedItems,
+      hasMore = (response.query?.pages?.size ?: 0) >= 40,
+      activeSource = "Commons UHD",
+    )
+  }
+
+  private fun mapAndFilterCommonsPages(
+    pages: Collection<com.example.data.remote.CommonsPage>,
+    categoryLabel: String,
+    resolutionFilter: ResolutionFilter,
+  ): List<WallpaperItem> {
+    return pages.mapNotNull { pageEntry ->
+      val info = pageEntry.imageinfo?.firstOrNull() ?: return@mapNotNull null
+      val mime = info.mime.orEmpty()
+      if (!mime.startsWith("image/jpeg") && !mime.startsWith("image/png")) return@mapNotNull null
+      if (info.url.isBlank()) return@mapNotNull null
+
+      val cleanTitle =
+        pageEntry.title
+          .removePrefix("File:")
+          .substringBeforeLast(".")
+          .replace('_', ' ')
+          .take(48)
+
+      val item =
         WallpaperItem(
           id = "wc_${pageEntry.pageid}",
           title = cleanTitle.ifBlank { "Commons Ultra HD" },
@@ -215,15 +408,11 @@ class WallpaperRepository {
           height = info.height,
           fileSizeBytes = info.size,
           category = categoryLabel,
-          author = artistClean,
         )
-      }
 
-    return WallpaperPageResult(
-      items = items,
-      hasMore = pages.size >= 24,
-      activeSource = "Commons UHD",
-    )
+      if (!item.matchesResolution(resolutionFilter)) return@mapNotNull null
+      item
+    }
   }
 
   private suspend fun fetchFromNasa(query: String, page: Int): WallpaperPageResult =
