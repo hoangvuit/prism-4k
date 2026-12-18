@@ -116,3 +116,9 @@ enum class CropMode(val label: String, val subtitle: String) {
   CENTER_CROP("Fit Screen", "Applies your exact centered or panned preview framing"),
   FULL_FRAME("Full 4K Frame", "Keep full wide image for launcher parallax scrolling"),
 }
+
+enum class GalleryLayoutMode(val label: String, val shortLabel: String, val subtitle: String) {
+  SHOWCASE_1COL("1-Column Showcase", "1 Col", "Large immersive thumbnails"),
+  MASONRY_2COL("2-Column Masonry", "2 Col", "Balanced studio grid"),
+  COMPACT_3COL("3-Column Compact", "3 Col", "High-density gallery wall"),
+}

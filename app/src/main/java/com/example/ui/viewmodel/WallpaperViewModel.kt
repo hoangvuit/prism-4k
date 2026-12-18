@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.R
 import com.example.data.model.CropMode
+import com.example.data.model.GalleryLayoutMode
 import com.example.data.model.ResolutionFilter
 import com.example.data.model.SortOrder
 import com.example.data.model.WallpaperCategory
@@ -594,6 +595,10 @@ class WallpaperViewModel(
 
   fun setCropMode(cropMode: CropMode) {
     viewModelScope.launch { prefsRepository.setCropMode(cropMode) }
+  }
+
+  fun setGalleryLayoutMode(mode: GalleryLayoutMode) {
+    viewModelScope.launch { prefsRepository.setGalleryLayoutMode(mode) }
   }
 
   class Factory(

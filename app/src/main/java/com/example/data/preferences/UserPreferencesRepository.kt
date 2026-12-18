@@ -10,6 +10,7 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.model.CropMode
+import com.example.data.model.GalleryLayoutMode
 import com.example.data.model.ResolutionFilter
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WallpaperTarget
@@ -84,6 +85,7 @@ data class UserPreferences(
   val lastRotatedAtMillis: Long = 0L,
   val cachedFavorites: List<WallpaperItem> = emptyList(),
   val hasSkippedSignIn: Boolean = false,
+  val galleryLayoutMode: GalleryLayoutMode = GalleryLayoutMode.MASONRY_2COL,
 )
 
 class UserPreferencesRepository(private val context: Context) {
@@ -102,6 +104,7 @@ class UserPreferencesRepository(private val context: Context) {
     val LAST_ROTATED_AT_MILLIS = longPreferencesKey("last_rotated_at_millis")
     val CACHED_FAVORITES_JSON = stringPreferencesKey("cached_favorites_json")
     val HAS_SKIPPED_SIGN_IN = booleanPreferencesKey("has_skipped_sign_in")
+    val GALLERY_LAYOUT_MODE = stringPreferencesKey("gallery_layout_mode")
   }
 
   private val moshi = Moshi.Builder().build()
@@ -144,6 +147,10 @@ class UserPreferencesRepository(private val context: Context) {
         lastRotatedAtMillis = prefs[Keys.LAST_ROTATED_AT_MILLIS] ?: 0L,
         cachedFavorites = cachedList,
         hasSkippedSignIn = prefs[Keys.HAS_SKIPPED_SIGN_IN] ?: false,
+        galleryLayoutMode =
+          prefs[Keys.GALLERY_LAYOUT_MODE]?.let { name ->
+            GalleryLayoutMode.entries.firstOrNull { it.name == name }
+          } ?: GalleryLayoutMode.MASONRY_2COL,
       )
     }
 
@@ -198,6 +205,10 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setHasSkippedSignIn(skipped: Boolean) {
     context.dataStore.edit { it[Keys.HAS_SKIPPED_SIGN_IN] = skipped }
+  }
+
+  suspend fun setGalleryLayoutMode(mode: GalleryLayoutMode) {
+    context.dataStore.edit { it[Keys.GALLERY_LAYOUT_MODE] = mode.name }
   }
 
   suspend fun clearUserSessionData() {

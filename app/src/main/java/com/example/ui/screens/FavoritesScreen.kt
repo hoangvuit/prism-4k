@@ -26,6 +26,7 @@ import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
 import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -68,6 +69,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.model.GalleryLayoutMode
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WallpaperTarget
 import com.example.data.preferences.UserPreferences
@@ -160,18 +162,21 @@ fun FavoritesScreen(
       }
 
       BoxWithConstraints(modifier = Modifier.weight(1f).fillMaxWidth()) {
+        val gridState = rememberLazyStaggeredGridState()
         val columns =
-          when {
-            maxWidth >= 900.dp -> 4
-            maxWidth >= 600.dp -> 3
-            else -> 2
+          when (preferences.galleryLayoutMode) {
+            GalleryLayoutMode.SHOWCASE_1COL -> 1
+            GalleryLayoutMode.MASONRY_2COL -> if (maxWidth >= 900.dp) 3 else 2
+            GalleryLayoutMode.COMPACT_3COL -> if (maxWidth >= 900.dp) 4 else 3
           }
+        val spacing = if (columns == 3 || columns == 4) 8.dp else 12.dp
 
         LazyVerticalStaggeredGrid(
           columns = StaggeredGridCells.Fixed(columns),
+          state = gridState,
           contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-          verticalItemSpacing = 12.dp,
+          horizontalArrangement = Arrangement.spacedBy(spacing),
+          verticalItemSpacing = spacing,
           modifier = Modifier.fillMaxSize().testTag("favorites_grid"),
         ) {
           if (isGuest) {

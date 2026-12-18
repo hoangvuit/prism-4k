@@ -406,6 +406,8 @@ fun Prism4KApp(
                 DiscoverScreen(
                   uiState = galleryState,
                   favoriteIds = favoriteIds,
+                  layoutMode = preferences.galleryLayoutMode,
+                  onLayoutModeSelect = viewModel::setGalleryLayoutMode,
                   onCategorySelect = viewModel::selectCategory,
                   onResolutionSelect = viewModel::selectResolution,
                   onSortOrderSelect = viewModel::selectSortOrder,
