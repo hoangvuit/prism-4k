@@ -14,6 +14,7 @@ import com.example.data.model.CropMode
 import com.example.data.model.ResolutionFilter
 import com.example.data.model.SortOrder
 import com.example.data.model.WallpaperCategory
+import com.example.data.model.WallpaperCropSpec
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WallpaperSource
 import com.example.data.model.WallpaperTarget
@@ -37,6 +38,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -71,8 +73,8 @@ data class DetailUiState(
 
 class WallpaperViewModel(
   application: Application,
-  private val userId: String,
-  private val favoritesRepository: FavoritesRepository,
+  private val userId: String?,
+  private val favoritesRepository: FavoritesRepository?,
 ) : AndroidViewModel(application) {
   private val repository = WallpaperRepository()
   private val prefsRepository = UserPreferencesRepository(application.applicationContext)
@@ -85,11 +87,19 @@ class WallpaperViewModel(
     )
 
   val favoritesState: StateFlow<FavoritesUiState> =
-    favoritesRepository.observeFavorites(userId).stateIn(
-      scope = viewModelScope,
-      started = SharingStarted.WhileSubscribed(5_000),
-      initialValue = FavoritesUiState.Loading,
-    )
+    if (userId != null && favoritesRepository != null) {
+      favoritesRepository.observeFavorites(userId).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = FavoritesUiState.Loading,
+      )
+    } else {
+      flowOf<FavoritesUiState>(FavoritesUiState.Success(emptyList())).stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = FavoritesUiState.Success(emptyList()),
+      )
+    }
 
   val favoriteItems: StateFlow<List<WallpaperItem>> =
     favoritesState
@@ -137,12 +147,14 @@ class WallpaperViewModel(
       fetchFirstPage()
     }
 
-    viewModelScope.launch {
-      favoritesState.collect { state ->
-        if (state is FavoritesUiState.Success) {
-          val items = state.items.map { it.toWallpaperItem() }
-          repository.cacheWallpapers(items)
-          prefsRepository.updateCachedFavorites(items)
+    if (userId != null && favoritesRepository != null) {
+      viewModelScope.launch {
+        favoritesState.collect { state ->
+          if (state is FavoritesUiState.Success) {
+            val items = state.items.map { it.toWallpaperItem() }
+            repository.cacheWallpapers(items)
+            prefsRepository.updateCachedFavorites(items)
+          }
         }
       }
     }
@@ -312,13 +324,15 @@ class WallpaperViewModel(
   }
 
   fun toggleFavorite(wallpaper: WallpaperItem) {
+    val activeUid = userId ?: return
+    val repo = favoritesRepository ?: return
     val currentlyFav = wallpaper.id in favoriteIds.value
     viewModelScope.launch {
       val result =
         if (currentlyFav) {
-          favoritesRepository.removeFavorite(userId, wallpaper.id)
+          repo.removeFavorite(activeUid, wallpaper.id)
         } else {
-          favoritesRepository.addFavorite(userId, wallpaper)
+          repo.addFavorite(activeUid, wallpaper)
         }
       result
         .onSuccess {
@@ -331,6 +345,21 @@ class WallpaperViewModel(
         }
         .onFailure { err ->
           _snackbarMessage.value = err.localizedMessage ?: "Failed to update favorites"
+        }
+    }
+  }
+
+  fun ensureFavorite(wallpaper: WallpaperItem) {
+    val activeUid = userId ?: return
+    val repo = favoritesRepository ?: return
+    if (wallpaper.id in favoriteIds.value) return
+    viewModelScope.launch {
+      repo.addFavorite(activeUid, wallpaper)
+        .onSuccess {
+          _snackbarMessage.value = "Added to Favorite Collection"
+        }
+        .onFailure { err ->
+          _snackbarMessage.value = err.localizedMessage ?: "Failed to save favorite"
         }
     }
   }
@@ -417,13 +446,13 @@ class WallpaperViewModel(
     _snackbarMessage.value = null
   }
 
-  fun signOut(auth: FirebaseAuth) {
+  fun signOut(auth: FirebaseAuth?) {
     val ctx = getApplication<Application>().applicationContext
     viewModelScope.launch {
       withContext(NonCancellable) {
         WallpaperScheduler.cancelAll(ctx)
         prefsRepository.clearUserSessionData()
-        auth.signOut()
+        auth?.signOut()
       }
     }
   }
@@ -433,13 +462,14 @@ class WallpaperViewModel(
     wallpaper: WallpaperItem,
     target: WallpaperTarget,
     cropMode: CropMode,
+    cropSpec: WallpaperCropSpec? = null,
   ) {
     if (_detailState.value.isApplying) return
     viewModelScope.launch {
       _detailState.update {
         it.copy(isApplying = true, statusMessage = null, errorMessage = null)
       }
-      val result = WallpaperApplier.applyWallpaper(context, wallpaper, target, cropMode)
+      val result = WallpaperApplier.applyWallpaper(context, wallpaper, target, cropMode, cropSpec)
       result
         .onSuccess {
           prefsRepository.recordLastApplied(
@@ -568,14 +598,19 @@ class WallpaperViewModel(
 
   class Factory(
     private val application: Application,
-    private val userId: String,
-    private val auth: FirebaseAuth,
+    private val userId: String?,
+    private val auth: FirebaseAuth?,
   ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
-      val dbId = application.getString(R.string.firestore_database_id)
-      val firestore = FirebaseFirestore.getInstance(dbId)
-      val favoritesRepository = FavoritesRepository(firestore = firestore, auth = auth)
+      val favoritesRepository =
+        if (userId != null && auth != null) {
+          val dbId = application.getString(R.string.firestore_database_id)
+          val firestore = FirebaseFirestore.getInstance(dbId)
+          FavoritesRepository(firestore = firestore, auth = auth)
+        } else {
+          null
+        }
       return WallpaperViewModel(
         application = application,
         userId = userId,

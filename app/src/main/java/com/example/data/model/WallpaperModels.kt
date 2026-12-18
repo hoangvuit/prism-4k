@@ -3,6 +3,14 @@ package com.example.data.model
 import androidx.compose.runtime.Immutable
 
 @Immutable
+data class WallpaperCropSpec(
+  val normLeft: Float,
+  val normTop: Float,
+  val normRight: Float,
+  val normBottom: Float,
+)
+
+@Immutable
 data class WallpaperItem(
   val id: String,
   val title: String,
@@ -105,6 +113,6 @@ enum class WallpaperTarget(val label: String) {
 }
 
 enum class CropMode(val label: String, val subtitle: String) {
-  CENTER_CROP("Fit Screen", "Precision center-crop tailored to your display"),
+  CENTER_CROP("Fit Screen", "Applies your exact centered or panned preview framing"),
   FULL_FRAME("Full 4K Frame", "Keep full wide image for launcher parallax scrolling"),
 }

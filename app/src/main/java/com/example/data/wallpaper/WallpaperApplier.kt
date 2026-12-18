@@ -6,12 +6,16 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Point
+import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import android.view.WindowManager
 import androidx.core.content.FileProvider
 import com.example.data.model.CropMode
+import com.example.data.model.WallpaperCropSpec
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WallpaperTarget
 import com.example.data.remote.NetworkModule
@@ -31,22 +35,15 @@ object WallpaperApplier {
     wallpaper: WallpaperItem,
     target: WallpaperTarget,
     cropMode: CropMode,
+    cropSpec: WallpaperCropSpec? = null,
   ): Result<Unit> =
     withContext(Dispatchers.IO) {
       runCatching {
         val bytes = downloadImageBytes(wallpaper.fullUrl)
-        val displayMetrics = context.resources.displayMetrics
-        val screenW = displayMetrics.widthPixels.coerceAtLeast(1080)
-        val screenH = displayMetrics.heightPixels.coerceAtLeast(1920)
+        val (screenW, screenH) = getRealScreenSize(context)
 
         val decoded = decodeSampledBitmap(bytes, maxDimension = 3840)
           ?: throw IllegalStateException("Failed to decode 4K image")
-
-        val finalBitmap =
-          when (cropMode) {
-            CropMode.CENTER_CROP -> centerCropBitmap(decoded, screenW, screenH)
-            CropMode.FULL_FRAME -> decoded
-          }
 
         val wallpaperManager = WallpaperManager.getInstance(context.applicationContext)
         val flags =
@@ -56,12 +53,51 @@ object WallpaperApplier {
             WallpaperTarget.BOTH -> WallpaperManager.FLAG_SYSTEM or WallpaperManager.FLAG_LOCK
           }
 
-        wallpaperManager.setBitmap(finalBitmap, null, true, flags)
+        val cropRect = computeCropRect(
+          sourceW = decoded.width,
+          sourceH = decoded.height,
+          targetW = screenW,
+          targetH = screenH,
+          cropSpec = cropSpec,
+        )
 
-        if (finalBitmap !== decoded) {
-          decoded.recycle()
+        when (cropMode) {
+          CropMode.CENTER_CROP -> {
+            val cropped = Bitmap.createBitmap(
+              decoded,
+              cropRect.left,
+              cropRect.top,
+              cropRect.width(),
+              cropRect.height(),
+            )
+            val finalBitmap =
+              if (cropped.width != screenW || cropped.height != screenH) {
+                Bitmap.createScaledBitmap(cropped, screenW, screenH, true)
+              } else {
+                cropped
+              }
+
+            wallpaperManager.setBitmap(
+              finalBitmap,
+              Rect(0, 0, finalBitmap.width, finalBitmap.height),
+              true,
+              flags,
+            )
+
+            if (finalBitmap !== cropped) {
+              finalBitmap.recycle()
+            }
+            if (cropped !== decoded) {
+              cropped.recycle()
+            }
+            decoded.recycle()
+          }
+
+          CropMode.FULL_FRAME -> {
+            wallpaperManager.setBitmap(decoded, cropRect, true, flags)
+            decoded.recycle()
+          }
         }
-        finalBitmap.recycle()
       }
     }
 
@@ -137,6 +173,31 @@ object WallpaperApplier {
       }
     }
 
+  private fun getRealScreenSize(context: Context): Pair<Int, Int> {
+    val wm = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
+    if (wm != null) {
+      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+        val bounds = wm.maximumWindowMetrics.bounds
+        if (bounds.width() > 0 && bounds.height() > 0) {
+          return bounds.width() to bounds.height()
+        }
+      } else {
+        @Suppress("DEPRECATION")
+        val display = wm.defaultDisplay
+        if (display != null) {
+          val size = Point()
+          @Suppress("DEPRECATION")
+          display.getRealSize(size)
+          if (size.x > 0 && size.y > 0) {
+            return size.x to size.y
+          }
+        }
+      }
+    }
+    val dm = context.resources.displayMetrics
+    return dm.widthPixels.coerceAtLeast(1080) to dm.heightPixels.coerceAtLeast(1920)
+  }
+
   private fun downloadImageBytes(url: String): ByteArray {
     val request = Request.Builder().url(url).build()
     NetworkModule.okHttpClient.newCall(request).execute().use { response ->
@@ -168,23 +229,37 @@ object WallpaperApplier {
     return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
   }
 
-  private fun centerCropBitmap(source: Bitmap, targetW: Int, targetH: Int): Bitmap {
-    if (source.width <= 0 || source.height <= 0) return source
+  private fun computeCropRect(
+    sourceW: Int,
+    sourceH: Int,
+    targetW: Int,
+    targetH: Int,
+    cropSpec: WallpaperCropSpec?,
+  ): Rect {
+    if (sourceW <= 0 || sourceH <= 0) return Rect(0, 0, 1, 1)
+    if (cropSpec != null) {
+      val left = (cropSpec.normLeft * sourceW).roundToInt().coerceIn(0, sourceW - 1)
+      val top = (cropSpec.normTop * sourceH).roundToInt().coerceIn(0, sourceH - 1)
+      val right = (cropSpec.normRight * sourceW).roundToInt().coerceIn(left + 1, sourceW)
+      val bottom = (cropSpec.normBottom * sourceH).roundToInt().coerceIn(top + 1, sourceH)
+      return Rect(left, top, right, bottom)
+    }
+
     val targetRatio = targetW.toFloat() / targetH.toFloat()
-    val sourceRatio = source.width.toFloat() / source.height.toFloat()
+    val sourceRatio = sourceW.toFloat() / sourceH.toFloat()
 
     val cropW: Int
     val cropH: Int
     if (sourceRatio > targetRatio) {
-      cropH = source.height
-      cropW = min(source.width, (cropH * targetRatio).roundToInt().coerceAtLeast(1))
+      cropH = sourceH
+      cropW = min(sourceW, (cropH * targetRatio).roundToInt().coerceAtLeast(1))
     } else {
-      cropW = source.width
-      cropH = min(source.height, (cropW / targetRatio).roundToInt().coerceAtLeast(1))
+      cropW = sourceW
+      cropH = min(sourceH, (cropW / targetRatio).roundToInt().coerceAtLeast(1))
     }
 
-    val x = max(0, (source.width - cropW) / 2)
-    val y = max(0, (source.height - cropH) / 2)
-    return Bitmap.createBitmap(source, x, y, cropW, cropH)
+    val x = max(0, (sourceW - cropW) / 2)
+    val y = max(0, (sourceH - cropH) / 2)
+    return Rect(x, y, x + cropW, y + cropH)
   }
 }

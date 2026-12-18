@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CloudSync
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Schedule
@@ -46,6 +47,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -78,10 +80,14 @@ private val ROTATION_INTERVAL_HOURS = listOf(1, 3, 6, 12, 24)
 
 @Composable
 fun FavoritesScreen(
+  isGuest: Boolean,
+  isSigningIn: Boolean,
+  signInErrorMessage: String?,
   favoritesState: FavoritesUiState,
   favoriteItems: List<WallpaperItem>,
   preferences: UserPreferences,
   isRotatingNow: Boolean,
+  onSignInWithGoogle: () -> Unit,
   onToggleAutoRotate: (Boolean) -> Unit,
   onSelectIntervalHours: (Int) -> Unit,
   onSelectRotateTarget: (WallpaperTarget) -> Unit,
@@ -114,20 +120,27 @@ fun FavoritesScreen(
               style = MaterialTheme.typography.headlineMedium,
               color = MaterialTheme.colorScheme.onBackground,
             )
-            Surface(
-              shape = RoundedCornerShape(8.dp),
-              color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-              Text(
-                text = "${favoriteItems.size} SAVED",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-              )
+            if (!isGuest) {
+              Surface(
+                shape = RoundedCornerShape(8.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+              ) {
+                Text(
+                  text = "${favoriteItems.size} SAVED",
+                  style = MaterialTheme.typography.labelSmall,
+                  color = MaterialTheme.colorScheme.onPrimaryContainer,
+                  modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                )
+              }
             }
           }
           Text(
-            text = "Synced 4K collection & automatic rotation",
+            text =
+              if (isGuest) {
+                "Sign in to sync Favorites & auto-rotation"
+              } else {
+                "Synced 4K collection & automatic rotation"
+              },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
@@ -161,62 +174,73 @@ fun FavoritesScreen(
           verticalItemSpacing = 12.dp,
           modifier = Modifier.fillMaxSize().testTag("favorites_grid"),
         ) {
-          item(span = StaggeredGridItemSpan.FullLine) {
-            AutoWallpaperControlCard(
-              preferences = preferences,
-              favoriteCount = favoriteItems.size,
-              isRotatingNow = isRotatingNow,
-              onToggleAutoRotate = onToggleAutoRotate,
-              onSelectIntervalHours = onSelectIntervalHours,
-              onSelectRotateTarget = onSelectRotateTarget,
-              onRotateNow = onRotateNow,
-            )
-          }
-
-          when (favoritesState) {
-            is FavoritesUiState.Loading -> {
-              item(span = StaggeredGridItemSpan.FullLine) {
-                Box(
-                  modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                  contentAlignment = Alignment.Center,
-                ) {
-                  CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                }
-              }
+          if (isGuest) {
+            item(span = StaggeredGridItemSpan.FullLine) {
+              GuestFavoritesCard(
+                isSigningIn = isSigningIn,
+                errorMessage = signInErrorMessage,
+                onSignInWithGoogle = onSignInWithGoogle,
+                onExploreClick = onExploreClick,
+              )
+            }
+          } else {
+            item(span = StaggeredGridItemSpan.FullLine) {
+              AutoWallpaperControlCard(
+                preferences = preferences,
+                favoriteCount = favoriteItems.size,
+                isRotatingNow = isRotatingNow,
+                onToggleAutoRotate = onToggleAutoRotate,
+                onSelectIntervalHours = onSelectIntervalHours,
+                onSelectRotateTarget = onSelectRotateTarget,
+                onRotateNow = onRotateNow,
+              )
             }
 
-            is FavoritesUiState.Error -> {
-              item(span = StaggeredGridItemSpan.FullLine) {
-                Surface(
-                  shape = RoundedCornerShape(20.dp),
-                  color = MaterialTheme.colorScheme.errorContainer,
-                  modifier = Modifier.fillMaxWidth(),
-                ) {
-                  Text(
-                    text = favoritesState.message,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onErrorContainer,
-                    modifier = Modifier.padding(18.dp),
-                  )
-                }
-              }
-            }
-
-            is FavoritesUiState.Success -> {
-              if (favoriteItems.isEmpty()) {
+            when (favoritesState) {
+              is FavoritesUiState.Loading -> {
                 item(span = StaggeredGridItemSpan.FullLine) {
-                  EmptyFavoritesCard(onExploreClick = onExploreClick)
+                  Box(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                  }
                 }
-              } else {
-                items(
-                  items = favoriteItems,
-                  key = { it.id },
-                ) { item ->
-                  FavoriteWallpaperCard(
-                    item = item,
-                    onClick = { onWallpaperClick(item) },
-                    onRemoveFavorite = { onRemoveFavorite(item) },
-                  )
+              }
+
+              is FavoritesUiState.Error -> {
+                item(span = StaggeredGridItemSpan.FullLine) {
+                  Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                  ) {
+                    Text(
+                      text = favoritesState.message,
+                      style = MaterialTheme.typography.bodyMedium,
+                      color = MaterialTheme.colorScheme.onErrorContainer,
+                      modifier = Modifier.padding(18.dp),
+                    )
+                  }
+                }
+              }
+
+              is FavoritesUiState.Success -> {
+                if (favoriteItems.isEmpty()) {
+                  item(span = StaggeredGridItemSpan.FullLine) {
+                    EmptyFavoritesCard(onExploreClick = onExploreClick)
+                  }
+                } else {
+                  items(
+                    items = favoriteItems,
+                    key = { it.id },
+                  ) { item ->
+                    FavoriteWallpaperCard(
+                      item = item,
+                      onClick = { onWallpaperClick(item) },
+                      onRemoveFavorite = { onRemoveFavorite(item) },
+                    )
+                  }
                 }
               }
             }
@@ -635,6 +659,119 @@ private fun EmptyFavoritesCard(
           Spacer(modifier = Modifier.width(8.dp))
           Text(
             text = "Explore 4K Wallpapers",
+            fontWeight = FontWeight.SemiBold,
+          )
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun GuestFavoritesCard(
+  isSigningIn: Boolean,
+  errorMessage: String?,
+  onSignInWithGoogle: () -> Unit,
+  onExploreClick: () -> Unit,
+) {
+  Surface(
+    shape = RoundedCornerShape(24.dp),
+    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.52f),
+    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+  ) {
+    Box {
+      Image(
+        painter = painterResource(id = R.drawable.img_gallery_backdrop_1797511872340),
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        alpha = 0.24f,
+        modifier = Modifier.matchParentSize(),
+      )
+      Column(
+        modifier = Modifier.fillMaxWidth().padding(28.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Box(
+          modifier =
+            Modifier.size(58.dp)
+              .clip(CircleShape)
+              .background(MaterialTheme.colorScheme.primaryContainer),
+          contentAlignment = Alignment.Center,
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.CloudSync,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(28.dp),
+          )
+        }
+        Text(
+          text = "Sync Your Favorite Collection",
+          style = MaterialTheme.typography.titleLarge,
+          textAlign = TextAlign.Center,
+        )
+        Text(
+          text = "You are currently browsing as a guest. Sign in with Google to save favorite 4K wallpapers across devices and automate backdrop rotation.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+        )
+        if (!errorMessage.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = errorMessage,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+              textAlign = TextAlign.Center,
+              modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            )
+          }
+        }
+        Button(
+          onClick = onSignInWithGoogle,
+          enabled = !isSigningIn,
+          shape = RoundedCornerShape(16.dp),
+          colors =
+            ButtonDefaults.buttonColors(
+              containerColor = MaterialTheme.colorScheme.primary,
+              contentColor = MaterialTheme.colorScheme.onPrimary,
+            ),
+          modifier = Modifier.fillMaxWidth().height(50.dp).testTag("favorites_sign_in_button"),
+        ) {
+          if (isSigningIn) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Signing in…", fontWeight = FontWeight.Bold)
+          } else {
+            Text(
+              text = stringResource(R.string.sign_in_google),
+              fontWeight = FontWeight.Bold,
+            )
+          }
+        }
+        OutlinedButton(
+          onClick = onExploreClick,
+          enabled = !isSigningIn,
+          shape = RoundedCornerShape(16.dp),
+          modifier = Modifier.fillMaxWidth().height(48.dp).testTag("guest_explore_wallpapers_button"),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.Explore,
+            contentDescription = null,
+            modifier = Modifier.size(18.dp),
+          )
+          Spacer(modifier = Modifier.width(8.dp))
+          Text(
+            text = "Keep Browsing Wallpapers",
             fontWeight = FontWeight.SemiBold,
           )
         }

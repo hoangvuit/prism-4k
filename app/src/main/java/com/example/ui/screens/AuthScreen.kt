@@ -28,6 +28,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -59,6 +60,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun AuthScreen(
   auth: FirebaseAuth?,
+  onContinueAsGuest: () -> Unit,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
@@ -230,6 +232,22 @@ fun AuthScreen(
               fontWeight = FontWeight.Bold,
             )
           }
+        }
+
+        OutlinedButton(
+          onClick = onContinueAsGuest,
+          enabled = !isSigningIn,
+          shape = RoundedCornerShape(18.dp),
+          colors =
+            ButtonDefaults.outlinedButtonColors(
+              contentColor = MaterialTheme.colorScheme.onBackground,
+            ),
+          modifier = Modifier.fillMaxWidth().height(50.dp).testTag("continue_as_guest_button"),
+        ) {
+          Text(
+            text = stringResource(R.string.continue_without_sign_in),
+            fontWeight = FontWeight.SemiBold,
+          )
         }
       }
     }

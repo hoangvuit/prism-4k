@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -30,7 +31,9 @@ import androidx.compose.material.icons.rounded.Crop
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Wallpaper
+import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
@@ -62,6 +65,9 @@ import com.example.ui.theme.ThemeMode
 @Composable
 fun SettingsSheet(
   preferences: UserPreferences,
+  isGuest: Boolean,
+  isSigningIn: Boolean,
+  signInErrorMessage: String?,
   userDisplayName: String?,
   userEmail: String?,
   onDismiss: () -> Unit,
@@ -69,6 +75,7 @@ fun SettingsSheet(
   onDynamicColorChange: (Boolean) -> Unit,
   onDefaultResolutionChange: (ResolutionFilter) -> Unit,
   onCropModeChange: (CropMode) -> Unit,
+  onSignInWithGoogle: () -> Unit,
   onSignOut: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -370,7 +377,7 @@ fun SettingsSheet(
 
       HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
-      // Account & Sign Out
+      // Account & Sign In / Sign Out
       Surface(
         shape = RoundedCornerShape(18.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
@@ -400,12 +407,23 @@ fun SettingsSheet(
             }
             Column(modifier = Modifier.weight(1f)) {
               Text(
-                text = userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account",
+                text =
+                  if (isGuest) {
+                    "Guest Mode"
+                  } else {
+                    userDisplayName?.takeIf { it.isNotBlank() } ?: "Google Account"
+                  },
                 style = MaterialTheme.typography.titleMedium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
               )
-              if (!userEmail.isNullOrBlank()) {
+              if (isGuest) {
+                Text(
+                  text = "Sign in to sync Favorites & auto-rotation",
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+              } else if (!userEmail.isNullOrBlank()) {
                 Text(
                   text = userEmail,
                   style = MaterialTheme.typography.bodyMedium,
@@ -417,25 +435,72 @@ fun SettingsSheet(
             }
           }
 
-          OutlinedButton(
-            onClick = {
-              onDismiss()
-              onSignOut()
-            },
-            shape = RoundedCornerShape(14.dp),
-            colors =
-              ButtonDefaults.outlinedButtonColors(
-                contentColor = MaterialTheme.colorScheme.error,
-              ),
-            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_button"),
-          ) {
-            Icon(
-              imageVector = Icons.AutoMirrored.Rounded.Logout,
-              contentDescription = null,
-              modifier = Modifier.size(18.dp),
-            )
-            Spacer(modifier = Modifier.width(8.dp))
-            Text("Sign Out", fontWeight = FontWeight.SemiBold)
+          if (isGuest) {
+            if (!signInErrorMessage.isNullOrBlank()) {
+              Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.errorContainer,
+                modifier = Modifier.fillMaxWidth(),
+              ) {
+                Text(
+                  text = signInErrorMessage,
+                  style = MaterialTheme.typography.bodyMedium,
+                  color = MaterialTheme.colorScheme.onErrorContainer,
+                  modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+              }
+            }
+
+            Button(
+              onClick = onSignInWithGoogle,
+              enabled = !isSigningIn,
+              shape = RoundedCornerShape(14.dp),
+              colors =
+                ButtonDefaults.buttonColors(
+                  containerColor = MaterialTheme.colorScheme.primary,
+                  contentColor = MaterialTheme.colorScheme.onPrimary,
+                ),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("settings_sign_in_button"),
+            ) {
+              if (isSigningIn) {
+                CircularProgressIndicator(
+                  modifier = Modifier.size(18.dp),
+                  strokeWidth = 2.dp,
+                  color = MaterialTheme.colorScheme.onPrimary,
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Signing in…", fontWeight = FontWeight.SemiBold)
+              } else {
+                Icon(
+                  imageVector = Icons.AutoMirrored.Rounded.Login,
+                  contentDescription = null,
+                  modifier = Modifier.size(18.dp),
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Continue with Google", fontWeight = FontWeight.SemiBold)
+              }
+            }
+          } else {
+            OutlinedButton(
+              onClick = {
+                onDismiss()
+                onSignOut()
+              },
+              shape = RoundedCornerShape(14.dp),
+              colors =
+                ButtonDefaults.outlinedButtonColors(
+                  contentColor = MaterialTheme.colorScheme.error,
+                ),
+              modifier = Modifier.fillMaxWidth().height(48.dp).testTag("sign_out_button"),
+            ) {
+              Icon(
+                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                contentDescription = null,
+                modifier = Modifier.size(18.dp),
+              )
+              Spacer(modifier = Modifier.width(8.dp))
+              Text("Sign Out", fontWeight = FontWeight.SemiBold)
+            }
           }
         }
       }

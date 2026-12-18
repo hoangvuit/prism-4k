@@ -14,6 +14,7 @@
     <string name="nav_discover">Discover</string>
     <string name="nav_favorites">Favorites</string>
     <string name="sign_in_google">Continue with Google</string>
+    <string name="continue_without_sign_in">Continue without signing in</string>
     <string name="sign_out">Sign Out</string>
     <string name="auto_rotate_title">Auto-Change Wallpaper</string>
     <string name="rotate_now">Next Wallpaper Now</string>
