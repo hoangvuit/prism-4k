@@ -221,6 +221,10 @@ class WallpaperViewModel(
     fetchFirstPage()
   }
 
+  fun refresh() {
+    fetchFirstPage()
+  }
+
   private fun fetchFirstPage() {
     loadJob?.cancel()
     loadMoreJob?.cancel()

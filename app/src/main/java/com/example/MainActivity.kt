@@ -426,6 +426,7 @@ fun Prism4KApp(
                   onToggleFavorite = handleToggleFavorite,
                   onLoadMore = viewModel::loadNextPage,
                   onRetry = viewModel::retry,
+                  onRefresh = viewModel::refresh,
                 )
               }
 

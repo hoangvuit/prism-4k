@@ -17,10 +17,6 @@ import com.example.data.remote.NasaImagesApi
 import com.example.data.remote.NasaItem
 import com.example.data.remote.NasaLink
 import com.example.data.remote.NasaSearchResponse
-import com.example.data.remote.NexWallApi
-import com.example.data.remote.NexWallCategoryDto
-import com.example.data.remote.NexWallResponse
-import com.example.data.remote.NexWallWallpaperDto
 import com.example.data.remote.WallhavenApi
 import com.example.data.remote.WallhavenDto
 import com.example.data.remote.WallhavenMeta
@@ -134,24 +130,6 @@ class WallpaperRepositoryTest {
     }
   }
 
-  private class FakeNexWallApi(
-    private val response: NexWallResponse = NexWallResponse(),
-  ) : NexWallApi {
-    val recordedSearches = mutableListOf<String?>()
-    val recordedSorts = mutableListOf<String>()
-
-    override suspend fun getDemoWallpapers(
-      search: String?,
-      sort: String,
-      perPage: Int,
-      type: String,
-    ): NexWallResponse {
-      recordedSearches.add(search)
-      recordedSorts.add(sort)
-      return response
-    }
-  }
-
   @Test
   fun categoryAndResolutionFiltersPassCorrectWallhavenParameters() = runTest {
     val wallhaven =
@@ -176,7 +154,6 @@ class WallpaperRepositoryTest {
         commonsApi = FakeCommonsApi(CommonsResponse()),
         nasaApi = FakeNasaApi(),
         bingBackdropApi = FakeBingBackdropApi(),
-        nexWallApi = FakeNexWallApi(),
       )
 
     val result =
@@ -221,7 +198,6 @@ class WallpaperRepositoryTest {
         commonsApi = FakeCommonsApi(CommonsResponse()),
         nasaApi = FakeNasaApi(),
         bingBackdropApi = FakeBingBackdropApi(),
-        nexWallApi = FakeNexWallApi(),
       )
 
     val result =
@@ -302,7 +278,6 @@ class WallpaperRepositoryTest {
         commonsApi = commons,
         nasaApi = nasa,
         bingBackdropApi = FakeBingBackdropApi(),
-        nexWallApi = FakeNexWallApi(),
       )
 
     val fourKResult =
@@ -338,7 +313,6 @@ class WallpaperRepositoryTest {
         commonsApi = FakeCommonsApi(CommonsResponse()),
         nasaApi = FakeNasaApi(),
         bingBackdropApi = FakeBingBackdropApi(),
-        nexWallApi = FakeNexWallApi(),
       )
 
     val uhd =
@@ -364,64 +338,5 @@ class WallpaperRepositoryTest {
       )
     assertTrue(portrait.isSuccess)
     assertEquals("https://www.bing.com/th?id=OHR.DolomitesWinter_1080x1920.jpg", portrait.getOrThrow().items.single().fullUrl)
-  }
-
-  @Test
-  fun nexWallSourceMapsTagsResolutionAndSizeCorrectly() = runTest {
-    val nexWall =
-      FakeNexWallApi(
-        NexWallResponse(
-          demo = true,
-          data =
-            listOf(
-              NexWallWallpaperDto(
-                id = 12042L,
-                imageUrl = "https://img.kodnextech.com/wallpapers/tulip.jpg",
-                thumbnailUrl = "https://img.kodnextech.com/thumbnails/tulip-thumb.webp",
-                tags = "neon flower, red tulip, amoled",
-                width = 1440,
-                height = 2565,
-                fileSizeKb = 175L,
-                category = NexWallCategoryDto(id = 1, name = "AMOLED & OLED"),
-              ),
-              NexWallWallpaperDto(
-                id = 999L,
-                imageUrl = "https://img.kodnextech.com/wallpapers/paid.jpg",
-                isPremium = true,
-                width = 1440,
-                height = 2560,
-              ),
-            ),
-        ),
-      )
-
-    val repo =
-      WallpaperRepository(
-        wallhavenApi = FakeWallhavenApi { _, _, _, _, _, _ -> WallhavenSearchResponse() },
-        commonsApi = FakeCommonsApi(CommonsResponse()),
-        nasaApi = FakeNasaApi(),
-        bingBackdropApi = FakeBingBackdropApi(),
-        nexWallApi = nexWall,
-      )
-
-    val result =
-      repo.fetchWallpapers(
-        query = "",
-        category = WallpaperCategory.AMOLED,
-        resolutionFilter = ResolutionFilter.PORTRAIT_QHD,
-        sortOrder = SortOrder.LATEST,
-        source = WallpaperSource.NEXWALL,
-        page = 1,
-      )
-
-    assertTrue(result.isSuccess)
-    assertEquals(listOf("amoled"), nexWall.recordedSearches)
-    assertEquals(listOf("newest"), nexWall.recordedSorts)
-    val item = result.getOrThrow().items.single()
-    assertEquals("nw_12042", item.id)
-    assertEquals("Neon Flower • Red Tulip", item.title)
-    assertEquals("NexWall", item.sourceName)
-    assertEquals(175L * 1024L, item.fileSizeBytes)
-    assertEquals("2K QHD", item.resolutionBadge)
   }
 }

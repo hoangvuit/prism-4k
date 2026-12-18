@@ -6,10 +6,12 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -72,6 +74,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -81,6 +84,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -121,6 +125,7 @@ import com.example.data.model.WallpaperSource
 import com.example.ui.viewmodel.GalleryUiState
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverScreen(
   uiState: GalleryUiState,
@@ -140,6 +145,7 @@ fun DiscoverScreen(
   onToggleFavorite: (WallpaperItem) -> Unit,
   onLoadMore: () -> Unit,
   onRetry: () -> Unit,
+  onRefresh: () -> Unit,
 ) {
   val gridState = rememberLazyStaggeredGridState()
   val focusManager = LocalFocusManager.current
@@ -184,6 +190,12 @@ fun DiscoverScreen(
     }
   }
 
+  val isScrolled by remember {
+    derivedStateOf {
+      gridState.firstVisibleItemIndex > 0 || gridState.firstVisibleItemScrollOffset > 35
+    }
+  }
+
   Scaffold(
     containerColor = MaterialTheme.colorScheme.background,
     contentWindowInsets = WindowInsets(0, 0, 0, 0),
@@ -191,16 +203,22 @@ fun DiscoverScreen(
     Column(
       modifier = Modifier.fillMaxSize().padding(innerPadding).statusBarsPadding(),
     ) {
-      // Top Studio Header
-      StudioTopHeader(
-        activeSource = uiState.activeSource,
-        layoutMode = layoutMode,
-        onLayoutModeSelect = onLayoutModeSelect,
-        onShuffleClick = onShuffleClick,
-        onOpenSettings = onOpenSettings,
-      )
+      // Top Studio Header (hides when scrolling)
+      AnimatedVisibility(
+        visible = !isScrolled,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+      ) {
+        StudioTopHeader(
+          activeSource = uiState.activeSource,
+          layoutMode = layoutMode,
+          onLayoutModeSelect = onLayoutModeSelect,
+          onShuffleClick = onShuffleClick,
+          onOpenSettings = onOpenSettings,
+        )
+      }
 
-      // Search Pill
+      // Search Pill (Sticky at top)
       SearchBarRow(
         value = uiState.searchInput,
         onValueChange = onSearchInputChange,
@@ -215,36 +233,48 @@ fun DiscoverScreen(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
       )
 
-      // Categories Row
-      CategoryChipsRow(
-        selectedCategory = uiState.selectedCategory,
-        hasActiveSearch = uiState.activeQuery.isNotBlank(),
-        onCategorySelect = onCategorySelect,
-      )
-
-      // Resolution, Source & Sort Toolbar
-      FilterSortBar(
-        resolutionFilter = uiState.resolutionFilter,
-        sortOrder = uiState.sortOrder,
-        selectedSource = uiState.selectedSource,
-        onResolutionSelect = onResolutionSelect,
-        onSortOrderSelect = onSortOrderSelect,
-        onSourceSelect = onSourceSelect,
-      )
+      // Categories Row & Filter Sort Bar (hide when scrolling)
+      AnimatedVisibility(
+        visible = !isScrolled,
+        enter = fadeIn() + expandVertically(),
+        exit = fadeOut() + shrinkVertically(),
+      ) {
+        Column {
+          CategoryChipsRow(
+            selectedCategory = uiState.selectedCategory,
+            hasActiveSearch = uiState.activeQuery.isNotBlank(),
+            onCategorySelect = onCategorySelect,
+          )
+          FilterSortBar(
+            resolutionFilter = uiState.resolutionFilter,
+            sortOrder = uiState.sortOrder,
+            selectedSource = uiState.selectedSource,
+            onResolutionSelect = onResolutionSelect,
+            onSortOrderSelect = onSortOrderSelect,
+            onSourceSelect = onSourceSelect,
+          )
+        }
+      }
 
       // Main Content Area
-      Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-        when {
-          uiState.isLoading -> {
-            LoadingSkeletonGrid(layoutMode = layoutMode)
-          }
-          uiState.wallpapers.isEmpty() -> {
-            EmptyOrErrorState(
-              message = uiState.errorMessage ?: "No 4K wallpapers found.",
-              onRetry = onRetry,
-            )
-          }
-          else -> {
+      val isRefreshing = uiState.isLoading && uiState.wallpapers.isNotEmpty()
+      PullToRefreshBox(
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        modifier = Modifier.weight(1f).fillMaxWidth(),
+      ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+          when {
+            uiState.isLoading && uiState.wallpapers.isEmpty() -> {
+              LoadingSkeletonGrid(layoutMode = layoutMode)
+            }
+            uiState.wallpapers.isEmpty() -> {
+              EmptyOrErrorState(
+                message = uiState.errorMessage ?: "No 4K wallpapers found.",
+                onRetry = onRetry,
+              )
+            }
+            else -> {
             BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
               val columns =
                 when (layoutMode) {
@@ -263,7 +293,7 @@ fun DiscoverScreen(
               LazyVerticalStaggeredGrid(
                 columns = StaggeredGridCells.Fixed(columns),
                 state = gridState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 32.dp),
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(spacing),
                 verticalItemSpacing = spacing,
                 modifier = Modifier.fillMaxSize().navigationBarsPadding().testTag("wallpaper_grid"),
@@ -351,11 +381,6 @@ fun DiscoverScreen(
                   shadowElevation = 6.dp,
                   modifier =
                     Modifier.minimumInteractiveComponentSize()
-                      .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.16f),
-                        shape = RoundedCornerShape(20.dp),
-                      )
                       .testTag("scroll_to_top_button"),
                 ) {
                   Row(
@@ -383,6 +408,7 @@ fun DiscoverScreen(
       }
     }
   }
+}
 }
 
 @Composable

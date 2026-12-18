@@ -174,7 +174,7 @@ fun FavoritesScreen(
         LazyVerticalStaggeredGrid(
           columns = StaggeredGridCells.Fixed(columns),
           state = gridState,
-          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 28.dp),
+          contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 12.dp),
           horizontalArrangement = Arrangement.spacedBy(spacing),
           verticalItemSpacing = spacing,
           modifier = Modifier.fillMaxSize().testTag("favorites_grid"),

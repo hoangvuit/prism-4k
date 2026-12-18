@@ -69,7 +69,6 @@ enum class WallpaperSource(val label: String) {
   AUTO("All Sources"),
   BACKDROPS("Backdrops UHD"),
   WALLHAVEN("Wallhaven"),
-  NEXWALL("NexWall"),
   COMMONS("Commons UHD"),
 }
 

@@ -8,12 +8,9 @@ import com.example.data.model.WallpaperSource
 import com.example.data.remote.BingBackdropApi
 import com.example.data.remote.NasaImagesApi
 import com.example.data.remote.NetworkModule
-import com.example.data.remote.NexWallApi
-import com.example.data.remote.NexWallWallpaperDto
 import com.example.data.remote.WallhavenApi
 import com.example.data.remote.WallhavenDto
 import com.example.data.remote.WikimediaCommonsApi
-import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -32,7 +29,6 @@ class WallpaperRepository(
   private val commonsApi: WikimediaCommonsApi = NetworkModule.wikimediaCommonsApi,
   private val nasaApi: NasaImagesApi = NetworkModule.nasaImagesApi,
   private val bingBackdropApi: BingBackdropApi = NetworkModule.bingBackdropApi,
-  private val nexWallApi: NexWallApi = NetworkModule.nexWallApi,
 ) {
   private val itemCache = ConcurrentHashMap<String, WallpaperItem>()
 
@@ -77,21 +73,6 @@ class WallpaperRepository(
                 sortOrder = sortOrder,
                 page = page,
                 randomSeed = randomSeed,
-              )
-            }
-          return@withContext attempt.onSuccess { cacheWallpapers(it.items) }
-        }
-
-        WallpaperSource.NEXWALL -> {
-          val attempt =
-            runCatching {
-              fetchFromNexWall(
-                customQuery = trimmedQuery,
-                category = category,
-                resolutionFilter = resolutionFilter,
-                sortOrder = sortOrder,
-                page = page,
-                strictResolution = false,
               )
             }
           return@withContext attempt.onSuccess { cacheWallpapers(it.items) }
@@ -160,29 +141,7 @@ class WallpaperRepository(
         return@withContext Result.success(result)
       }
 
-      // 5) NexWall Portrait Fallback (for Phone Portrait filter or when other sources yield nothing)
-      val nexWallAttempt =
-        if (page == 1 && resolutionFilter == ResolutionFilter.PORTRAIT_QHD) {
-          runCatching {
-            fetchFromNexWall(
-              customQuery = trimmedQuery,
-              category = category,
-              resolutionFilter = resolutionFilter,
-              sortOrder = sortOrder,
-              page = page,
-              strictResolution = true,
-            )
-          }
-        } else {
-          null
-        }
-      if (nexWallAttempt?.isSuccess == true && nexWallAttempt.getOrThrow().items.isNotEmpty()) {
-        val result = nexWallAttempt.getOrThrow()
-        cacheWallpapers(result.items)
-        return@withContext Result.success(result)
-      }
-
-      // 6) NASA High-Res Space Imagery (for Cosmos or explicit space queries)
+      // 5) NASA High-Res Space Imagery (for Cosmos or explicit space queries)
       val isSpaceContext =
         category == WallpaperCategory.COSMOS ||
           trimmedQuery.contains("space", ignoreCase = true) ||
@@ -207,125 +166,11 @@ class WallpaperRepository(
       val failure =
         wallhavenAttempt.exceptionOrNull()
           ?: commonsAttempt.exceptionOrNull()
-          ?: nexWallAttempt?.exceptionOrNull()
           ?: IllegalStateException(
             "No ${resolutionFilter.shortLabel} wallpapers found for this filter. Try switching to 2K QHD+ or another category.",
           )
       Result.failure(failure)
     }
-
-  private suspend fun fetchFromNexWall(
-    customQuery: String,
-    category: WallpaperCategory,
-    resolutionFilter: ResolutionFilter,
-    sortOrder: SortOrder,
-    page: Int,
-    strictResolution: Boolean,
-  ): WallpaperPageResult {
-    if (page > 1) {
-      return WallpaperPageResult(
-        items = emptyList(),
-        hasMore = false,
-        activeSource = "NexWall",
-      )
-    }
-
-    val searchParam =
-      customQuery.ifBlank {
-        when (category) {
-          WallpaperCategory.FEATURED -> ""
-          WallpaperCategory.MINIMAL -> "minimal"
-          WallpaperCategory.NEON -> "neon"
-          WallpaperCategory.AMOLED -> "amoled"
-          else -> category.query
-        }
-      }.takeIf { it.isNotBlank() }
-
-    val sortParam =
-      when (sortOrder) {
-        SortOrder.LATEST -> "newest"
-        SortOrder.RANDOM -> "random"
-        SortOrder.TOPLIST,
-        SortOrder.VIEWS,
-        SortOrder.FAVORITES -> "popular"
-      }
-
-    var response =
-      nexWallApi.getDemoWallpapers(
-        search = searchParam,
-        sort = sortParam,
-        perPage = 10,
-        type = "image",
-      )
-
-    if (response.data.isEmpty() && searchParam != null) {
-      response =
-        nexWallApi.getDemoWallpapers(
-          search = null,
-          sort = sortParam,
-          perPage = 10,
-          type = "image",
-        )
-    }
-
-    val mapped =
-      response.data
-        .filter { !it.isPremium && it.type == "image" && it.imageUrl.isNotBlank() }
-        .map { it.toWallpaperItem(category.label) }
-
-    val filtered =
-      if (strictResolution) {
-        mapped.filter { it.matchesResolution(resolutionFilter) }
-      } else {
-        val exact = mapped.filter { it.matchesResolution(resolutionFilter) }
-        exact.ifEmpty { mapped.sortedByDescending { it.width.toLong() * it.height.toLong() } }
-      }
-
-    return WallpaperPageResult(
-      items = filtered,
-      hasMore = response.currentPage < response.lastPage,
-      activeSource = "NexWall",
-    )
-  }
-
-  private fun NexWallWallpaperDto.toWallpaperItem(fallbackCategory: String): WallpaperItem {
-    val categoryName = category?.name?.takeIf { it.isNotBlank() } ?: fallbackCategory
-    val tagSummary =
-      tags
-        .split(',')
-        .map { it.trim() }
-        .filter {
-          it.isNotBlank() &&
-            !it.equals("4k", ignoreCase = true) &&
-            !it.equals("wallpaper", ignoreCase = true)
-        }
-        .take(2)
-        .joinToString(" • ") { tag ->
-          tag.split(' ').filter { it.isNotBlank() }.joinToString(" ") { word ->
-            word.replaceFirstChar { ch ->
-              if (ch.isLowerCase()) ch.titlecase(Locale.getDefault()) else ch.toString()
-            }
-          }
-        }
-    val displayTitle =
-      when {
-        tagSummary.isNotBlank() -> tagSummary
-        categoryName.isNotBlank() -> "$categoryName #$id"
-        else -> "NexWall #$id"
-      }.take(52)
-
-    return WallpaperItem(
-      id = "nw_$id",
-      title = displayTitle,
-      sourceName = "NexWall",
-      thumbUrl = thumbnailUrl.ifBlank { imageUrl },
-      fullUrl = imageUrl,
-      width = width.takeIf { it > 0 } ?: 1440,
-      height = height.takeIf { it > 0 } ?: 2560,
-      fileSizeBytes = (fileSizeKb.coerceAtLeast(0L)) * 1024L,
-      category = categoryName,
-    )
-  }
 
   private suspend fun fetchFromBingBackdrops(
     customQuery: String,
