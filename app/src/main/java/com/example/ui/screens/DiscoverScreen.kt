@@ -436,36 +436,36 @@ private fun StudioTopHeader(
 
     Row(verticalAlignment = Alignment.CenterVertically) {
       Box {
-        Surface(
-          onClick = { showLayoutMenu = true },
-          shape = RoundedCornerShape(14.dp),
-          color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+        Box(
           modifier =
             Modifier.minimumInteractiveComponentSize()
-              .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                shape = RoundedCornerShape(14.dp),
-              )
+              .clip(RoundedCornerShape(14.dp))
+              .clickable(onClick = { showLayoutMenu = true })
               .testTag("layout_mode_button"),
+          contentAlignment = Alignment.Center,
         ) {
-          Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+          Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
           ) {
-            Icon(
-              imageVector = layoutMode.icon(),
-              contentDescription = "Change list layout",
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(17.dp),
-            )
-            Text(
-              text = layoutMode.shortLabel,
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onSurface,
-              fontWeight = FontWeight.SemiBold,
-            )
+            Row(
+              modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+              Icon(
+                imageVector = layoutMode.icon(),
+                contentDescription = "Change list layout",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(17.dp),
+              )
+              Text(
+                text = layoutMode.shortLabel,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                fontWeight = FontWeight.SemiBold,
+              )
+            }
           }
         }
 

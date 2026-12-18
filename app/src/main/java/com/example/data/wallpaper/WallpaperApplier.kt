@@ -58,6 +58,7 @@ object WallpaperApplier {
           sourceH = decoded.height,
           targetW = screenW,
           targetH = screenH,
+          cropMode = cropMode,
           cropSpec = cropSpec,
         )
 
@@ -234,10 +235,11 @@ object WallpaperApplier {
     sourceH: Int,
     targetW: Int,
     targetH: Int,
+    cropMode: CropMode,
     cropSpec: WallpaperCropSpec?,
   ): Rect {
     if (sourceW <= 0 || sourceH <= 0) return Rect(0, 0, 1, 1)
-    if (cropSpec != null) {
+    if (cropSpec != null && cropMode == CropMode.CENTER_CROP) {
       val left = (cropSpec.normLeft * sourceW).roundToInt().coerceIn(0, sourceW - 1)
       val top = (cropSpec.normTop * sourceH).roundToInt().coerceIn(0, sourceH - 1)
       val right = (cropSpec.normRight * sourceW).roundToInt().coerceIn(left + 1, sourceW)
@@ -246,20 +248,30 @@ object WallpaperApplier {
     }
 
     val targetRatio = targetW.toFloat() / targetH.toFloat()
-    val sourceRatio = sourceW.toFloat() / sourceH.toFloat()
 
-    val cropW: Int
-    val cropH: Int
-    if (sourceRatio > targetRatio) {
-      cropH = sourceH
-      cropW = min(sourceW, (cropH * targetRatio).roundToInt().coerceAtLeast(1))
+    if (cropMode == CropMode.FULL_FRAME) {
+      // Parallax mode: width is double screen ratio (2 * targetRatio) for home screen horizontal scrolling / parallax
+      val parallaxRatio = targetRatio * 2f
+      val cropH = sourceH
+      val cropW = min(sourceW, (cropH * parallaxRatio).roundToInt().coerceAtLeast(1))
+      val x = max(0, (sourceW - cropW) / 2)
+      val y = 0
+      return Rect(x, y, x + cropW, y + cropH)
     } else {
-      cropW = sourceW
-      cropH = min(sourceH, (cropW / targetRatio).roundToInt().coerceAtLeast(1))
-    }
+      val sourceRatio = sourceW.toFloat() / sourceH.toFloat()
+      val cropW: Int
+      val cropH: Int
+      if (sourceRatio > targetRatio) {
+        cropH = sourceH
+        cropW = min(sourceW, (cropH * targetRatio).roundToInt().coerceAtLeast(1))
+      } else {
+        cropW = sourceW
+        cropH = min(sourceH, (cropW / targetRatio).roundToInt().coerceAtLeast(1))
+      }
 
-    val x = max(0, (sourceW - cropW) / 2)
-    val y = max(0, (sourceH - cropH) / 2)
-    return Rect(x, y, x + cropW, y + cropH)
+      val x = max(0, (sourceW - cropW) / 2)
+      val y = max(0, (sourceH - cropH) / 2)
+      return Rect(x, y, x + cropW, y + cropH)
+    }
   }
 }

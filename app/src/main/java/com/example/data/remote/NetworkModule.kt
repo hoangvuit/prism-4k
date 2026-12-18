@@ -65,4 +65,12 @@ object NetworkModule {
       .addConverterFactory(MoshiConverterFactory.create(moshi))
       .build()
       .create(BingBackdropApi::class.java)
+
+  val nexWallApi: NexWallApi =
+    Retrofit.Builder()
+      .baseUrl("https://nexwall.kodnextech.com/api/developer/v1/")
+      .client(okHttpClient)
+      .addConverterFactory(MoshiConverterFactory.create(moshi))
+      .build()
+      .create(NexWallApi::class.java)
 }

@@ -74,7 +74,7 @@ data class UserPreferences(
   val themeMode: ThemeMode = ThemeMode.DARK,
   val dynamicColor: Boolean = false,
   val defaultResolution: ResolutionFilter = ResolutionFilter.FOUR_K,
-  val cropMode: CropMode = CropMode.CENTER_CROP,
+  val cropMode: CropMode = CropMode.FULL_FRAME,
   val lastAppliedTitle: String? = null,
   val lastAppliedThumbUrl: String? = null,
   val lastAppliedTarget: String? = null,
@@ -133,7 +133,7 @@ class UserPreferencesRepository(private val context: Context) {
         cropMode =
           prefs[Keys.CROP_MODE]?.let { name ->
             CropMode.entries.firstOrNull { it.name == name }
-          } ?: CropMode.CENTER_CROP,
+          } ?: CropMode.FULL_FRAME,
         lastAppliedTitle = prefs[Keys.LAST_APPLIED_TITLE],
         lastAppliedThumbUrl = prefs[Keys.LAST_APPLIED_THUMB],
         lastAppliedTarget = prefs[Keys.LAST_APPLIED_TARGET],
