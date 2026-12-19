@@ -257,15 +257,14 @@ fun DiscoverScreen(
       }
 
       // Main Content Area
-      val isRefreshing = uiState.isLoading && uiState.wallpapers.isNotEmpty()
       PullToRefreshBox(
-        isRefreshing = isRefreshing,
+        isRefreshing = uiState.isRefreshing,
         onRefresh = onRefresh,
         modifier = Modifier.weight(1f).fillMaxWidth(),
       ) {
         Box(modifier = Modifier.fillMaxSize()) {
           when {
-            uiState.isLoading && uiState.wallpapers.isEmpty() -> {
+            uiState.isLoading -> {
               LoadingSkeletonGrid(layoutMode = layoutMode)
             }
             uiState.wallpapers.isEmpty() -> {

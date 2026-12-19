@@ -49,6 +49,7 @@ import kotlinx.coroutines.withContext
 data class GalleryUiState(
   val wallpapers: List<WallpaperItem> = emptyList(),
   val isLoading: Boolean = true,
+  val isRefreshing: Boolean = false,
   val isLoadingMore: Boolean = false,
   val hasMore: Boolean = true,
   val errorMessage: String? = null,
@@ -222,7 +223,118 @@ class WallpaperViewModel(
   }
 
   fun refresh() {
-    fetchFirstPage()
+    val state = _galleryState.value
+    if (state.isRefreshing) return
+
+    val isRandom = state.sortOrder == SortOrder.RANDOM
+    if (isRandom) {
+      randomSeed = UUID.randomUUID().toString().take(6)
+    }
+    val targetPage = if (isRandom || !state.hasMore) 1 else state.currentPage + 1
+    val wrappedToStart = !isRandom && !state.hasMore
+
+    loadJob?.cancel()
+    loadMoreJob?.cancel()
+    loadJob =
+      viewModelScope.launch {
+        _galleryState.update {
+          it.copy(
+            isRefreshing = true,
+            isLoading = false,
+            isLoadingMore = false,
+            errorMessage = null,
+          )
+        }
+        var resolvedPage = targetPage
+        var result =
+          repository.fetchWallpapers(
+            query = state.activeQuery,
+            category = state.selectedCategory,
+            resolutionFilter = state.resolutionFilter,
+            sortOrder = state.sortOrder,
+            source = state.selectedSource,
+            page = targetPage,
+            randomSeed = randomSeed,
+          )
+
+        if (result.isSuccess && result.getOrThrow().items.isEmpty() && targetPage > 1) {
+          resolvedPage = 1
+          result =
+            repository.fetchWallpapers(
+              query = state.activeQuery,
+              category = state.selectedCategory,
+              resolutionFilter = state.resolutionFilter,
+              sortOrder = state.sortOrder,
+              source = state.selectedSource,
+              page = 1,
+              randomSeed = randomSeed,
+            )
+        }
+
+        result
+          .onSuccess { pageResult ->
+            val previousIds = state.wallpapers.mapTo(HashSet()) { it.id }
+            val previousFirstId = state.wallpapers.firstOrNull()?.id
+            val freshItems =
+              when {
+                resolvedPage > 1 -> {
+                  val unseen = pageResult.items.filter { it.id !in previousIds }
+                  unseen.ifEmpty { pageResult.items }
+                }
+                wrappedToStart || pageResult.items.firstOrNull()?.id == previousFirstId ->
+                  shuffledWithDifferentFirst(pageResult.items, previousFirstId)
+                else -> pageResult.items
+              }
+
+            _galleryState.update {
+              it.copy(
+                wallpapers = freshItems.ifEmpty { it.wallpapers },
+                isLoading = false,
+                isRefreshing = false,
+                hasMore = pageResult.hasMore,
+                currentPage = resolvedPage,
+                activeSource = pageResult.activeSource,
+                errorMessage =
+                  if (freshItems.isEmpty() && it.wallpapers.isEmpty()) {
+                    "No 4K wallpapers matched your search."
+                  } else {
+                    null
+                  },
+              )
+            }
+          }
+          .onFailure { error ->
+            _galleryState.update {
+              it.copy(
+                isLoading = false,
+                isRefreshing = false,
+                errorMessage =
+                  if (it.wallpapers.isEmpty()) {
+                    error.localizedMessage ?: "Failed to load 4K wallpapers"
+                  } else {
+                    null
+                  },
+              )
+            }
+            if (state.wallpapers.isNotEmpty()) {
+              _snackbarMessage.value =
+                error.localizedMessage ?: "Couldn't refresh wallpapers right now"
+            }
+          }
+      }
+  }
+
+  private fun shuffledWithDifferentFirst(
+    items: List<WallpaperItem>,
+    previousFirstId: String?,
+  ): List<WallpaperItem> {
+    if (items.size <= 1) return items
+    val shuffled = items.shuffled()
+    return if (previousFirstId != null && shuffled.first().id == previousFirstId) {
+      shuffled.drop(1) + shuffled.first()
+    } else {
+      shuffled
+    }
   }
 
   private fun fetchFirstPage() {
@@ -234,6 +346,7 @@ class WallpaperViewModel(
         _galleryState.update {
           it.copy(
             isLoading = true,
+            isRefreshing = false,
             isLoadingMore = false,
             errorMessage = null,
             currentPage = 1,
@@ -255,6 +368,7 @@ class WallpaperViewModel(
               it.copy(
                 wallpapers = pageResult.items,
                 isLoading = false,
+                isRefreshing = false,
                 hasMore = pageResult.hasMore,
                 activeSource = pageResult.activeSource,
                 errorMessage =
@@ -266,6 +380,7 @@ class WallpaperViewModel(
             _galleryState.update {
               it.copy(
                 isLoading = false,
+                isRefreshing = false,
                 errorMessage = error.localizedMessage ?: "Failed to load 4K wallpapers",
               )
             }
