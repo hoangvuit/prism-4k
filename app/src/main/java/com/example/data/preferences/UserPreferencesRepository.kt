@@ -70,6 +70,12 @@ data class CachedFavoriteEntry(
   }
 }
 
+@JsonClass(generateAdapter = true)
+data class GooglePhotosAlbumEntry(
+  val url: String,
+  val title: String,
+)
+
 data class UserPreferences(
   val themeMode: ThemeMode = ThemeMode.DARK,
   val dynamicColor: Boolean = false,
@@ -86,7 +92,20 @@ data class UserPreferences(
   val cachedFavorites: List<WallpaperItem> = emptyList(),
   val hasSkippedSignIn: Boolean = false,
   val galleryLayoutMode: GalleryLayoutMode = GalleryLayoutMode.MASONRY_2COL,
-)
+  val googlePhotosAlbums: List<GooglePhotosAlbumEntry> = emptyList(),
+  val activeGooglePhotosAlbumUrl: String = "",
+) {
+  val activeGooglePhotosAlbum: GooglePhotosAlbumEntry?
+    get() =
+      googlePhotosAlbums.firstOrNull { it.url == activeGooglePhotosAlbumUrl }
+        ?: googlePhotosAlbums.firstOrNull()
+
+  val googlePhotosAlbumUrl: String
+    get() = activeGooglePhotosAlbum?.url.orEmpty()
+
+  val googlePhotosAlbumTitle: String
+    get() = activeGooglePhotosAlbum?.title.orEmpty()
+}
 
 class UserPreferencesRepository(private val context: Context) {
   private object Keys {
@@ -105,12 +124,19 @@ class UserPreferencesRepository(private val context: Context) {
     val CACHED_FAVORITES_JSON = stringPreferencesKey("cached_favorites_json")
     val HAS_SKIPPED_SIGN_IN = booleanPreferencesKey("has_skipped_sign_in")
     val GALLERY_LAYOUT_MODE = stringPreferencesKey("gallery_layout_mode")
+    val GOOGLE_PHOTOS_ALBUM_URL = stringPreferencesKey("google_photos_album_url")
+    val GOOGLE_PHOTOS_ALBUM_TITLE = stringPreferencesKey("google_photos_album_title")
+    val GOOGLE_PHOTOS_ALBUMS_JSON = stringPreferencesKey("google_photos_albums_json")
+    val ACTIVE_GOOGLE_PHOTOS_ALBUM_URL = stringPreferencesKey("active_google_photos_album_url")
   }
 
   private val moshi = Moshi.Builder().build()
   private val listType =
     Types.newParameterizedType(List::class.java, CachedFavoriteEntry::class.java)
   private val favoritesAdapter = moshi.adapter<List<CachedFavoriteEntry>>(listType)
+  private val albumsListType =
+    Types.newParameterizedType(List::class.java, GooglePhotosAlbumEntry::class.java)
+  private val albumsAdapter = moshi.adapter<List<GooglePhotosAlbumEntry>>(albumsListType)
 
   val preferencesFlow: Flow<UserPreferences> =
     context.dataStore.data.map { prefs ->
@@ -119,6 +145,30 @@ class UserPreferencesRepository(private val context: Context) {
           ?.let { raw -> runCatching { favoritesAdapter.fromJson(raw) }.getOrNull() }
           ?.map { it.toWallpaperItem() }
           .orEmpty()
+
+      val savedAlbums =
+        prefs[Keys.GOOGLE_PHOTOS_ALBUMS_JSON]
+          ?.let { raw -> runCatching { albumsAdapter.fromJson(raw) }.getOrNull() }
+          ?.filter { it.url.isNotBlank() }
+          .orEmpty()
+          .ifEmpty {
+            val legacyUrl = prefs[Keys.GOOGLE_PHOTOS_ALBUM_URL].orEmpty().trim()
+            if (legacyUrl.isNotBlank()) {
+              listOf(
+                GooglePhotosAlbumEntry(
+                  url = legacyUrl,
+                  title = prefs[Keys.GOOGLE_PHOTOS_ALBUM_TITLE].orEmpty().trim().ifBlank { "Google Photos Album" },
+                ),
+              )
+            } else {
+              emptyList()
+            }
+          }
+
+      val rawActiveUrl = prefs[Keys.ACTIVE_GOOGLE_PHOTOS_ALBUM_URL].orEmpty().trim()
+      val activeAlbumUrl =
+        savedAlbums.firstOrNull { it.url == rawActiveUrl }?.url
+          ?: savedAlbums.firstOrNull()?.url.orEmpty()
 
       UserPreferences(
         themeMode =
@@ -151,6 +201,8 @@ class UserPreferencesRepository(private val context: Context) {
           prefs[Keys.GALLERY_LAYOUT_MODE]?.let { name ->
             GalleryLayoutMode.entries.firstOrNull { it.name == name }
           } ?: GalleryLayoutMode.MASONRY_2COL,
+        googlePhotosAlbums = savedAlbums,
+        activeGooglePhotosAlbumUrl = activeAlbumUrl,
       )
     }
 
@@ -209,6 +261,81 @@ class UserPreferencesRepository(private val context: Context) {
 
   suspend fun setGalleryLayoutMode(mode: GalleryLayoutMode) {
     context.dataStore.edit { it[Keys.GALLERY_LAYOUT_MODE] = mode.name }
+  }
+
+  suspend fun addOrUpdateGooglePhotosAlbum(url: String, title: String) {
+    val cleanUrl = url.trim()
+    val cleanTitle = title.trim().ifBlank { "Google Photos Album" }
+    context.dataStore.edit { prefs ->
+      val current = readAlbumsLocked(prefs)
+      val updated =
+        if (current.any { it.url == cleanUrl }) {
+          current.map { if (it.url == cleanUrl) GooglePhotosAlbumEntry(cleanUrl, cleanTitle) else it }
+        } else {
+          current + GooglePhotosAlbumEntry(cleanUrl, cleanTitle)
+        }
+      prefs[Keys.GOOGLE_PHOTOS_ALBUMS_JSON] = albumsAdapter.toJson(updated)
+      prefs[Keys.ACTIVE_GOOGLE_PHOTOS_ALBUM_URL] = cleanUrl
+      prefs.remove(Keys.GOOGLE_PHOTOS_ALBUM_URL)
+      prefs.remove(Keys.GOOGLE_PHOTOS_ALBUM_TITLE)
+    }
+  }
+
+  suspend fun selectActiveGooglePhotosAlbum(url: String) {
+    val cleanUrl = url.trim()
+    context.dataStore.edit { prefs ->
+      val current = readAlbumsLocked(prefs)
+      if (current.any { it.url == cleanUrl }) {
+        prefs[Keys.ACTIVE_GOOGLE_PHOTOS_ALBUM_URL] = cleanUrl
+      }
+    }
+  }
+
+  suspend fun removeGooglePhotosAlbum(url: String): GooglePhotosAlbumEntry? {
+    val cleanUrl = url.trim()
+    var nextActive: GooglePhotosAlbumEntry? = null
+    context.dataStore.edit { prefs ->
+      val current = readAlbumsLocked(prefs)
+      val updated = current.filterNot { it.url == cleanUrl }
+      val currentActive = prefs[Keys.ACTIVE_GOOGLE_PHOTOS_ALBUM_URL].orEmpty().trim()
+      nextActive =
+        if (currentActive == cleanUrl || updated.none { it.url == currentActive }) {
+          updated.firstOrNull()
+        } else {
+          updated.firstOrNull { it.url == currentActive }
+        }
+      if (updated.isEmpty()) {
+        prefs.remove(Keys.GOOGLE_PHOTOS_ALBUMS_JSON)
+        prefs.remove(Keys.ACTIVE_GOOGLE_PHOTOS_ALBUM_URL)
+      } else {
+        prefs[Keys.GOOGLE_PHOTOS_ALBUMS_JSON] = albumsAdapter.toJson(updated)
+        prefs[Keys.ACTIVE_GOOGLE_PHOTOS_ALBUM_URL] = nextActive?.url.orEmpty()
+      }
+      prefs.remove(Keys.GOOGLE_PHOTOS_ALBUM_URL)
+      prefs.remove(Keys.GOOGLE_PHOTOS_ALBUM_TITLE)
+    }
+    return nextActive
+  }
+
+  private fun readAlbumsLocked(prefs: Preferences): List<GooglePhotosAlbumEntry> {
+    val parsed =
+      prefs[Keys.GOOGLE_PHOTOS_ALBUMS_JSON]
+        ?.let { raw -> runCatching { albumsAdapter.fromJson(raw) }.getOrNull() }
+        ?.filter { it.url.isNotBlank() }
+        .orEmpty()
+    if (parsed.isNotEmpty()) return parsed
+
+    val legacyUrl = prefs[Keys.GOOGLE_PHOTOS_ALBUM_URL].orEmpty().trim()
+    return if (legacyUrl.isNotBlank()) {
+      listOf(
+        GooglePhotosAlbumEntry(
+          url = legacyUrl,
+          title = prefs[Keys.GOOGLE_PHOTOS_ALBUM_TITLE].orEmpty().trim().ifBlank { "Google Photos Album" },
+        ),
+      )
+    } else {
+      emptyList()
+    }
   }
 
   suspend fun clearUserSessionData() {

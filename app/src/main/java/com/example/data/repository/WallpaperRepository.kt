@@ -6,12 +6,15 @@ import com.example.data.model.WallpaperCategory
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WallpaperSource
 import com.example.data.remote.BingBackdropApi
+import com.example.data.remote.GooglePhotosAlbum
+import com.example.data.remote.GooglePhotosSharedAlbumClient
 import com.example.data.remote.NasaImagesApi
 import com.example.data.remote.NetworkModule
 import com.example.data.remote.WallhavenApi
 import com.example.data.remote.WallhavenDto
 import com.example.data.remote.WikimediaCommonsApi
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.random.Random
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -29,6 +32,7 @@ class WallpaperRepository(
   private val commonsApi: WikimediaCommonsApi = NetworkModule.wikimediaCommonsApi,
   private val nasaApi: NasaImagesApi = NetworkModule.nasaImagesApi,
   private val bingBackdropApi: BingBackdropApi = NetworkModule.bingBackdropApi,
+  private val googlePhotosClient: GooglePhotosSharedAlbumClient = GooglePhotosSharedAlbumClient(),
 ) {
   private val itemCache = ConcurrentHashMap<String, WallpaperItem>()
 
@@ -36,6 +40,19 @@ class WallpaperRepository(
 
   fun cacheWallpapers(items: List<WallpaperItem>) {
     items.forEach { itemCache[it.id] = it }
+  }
+
+  suspend fun validateAndFetchGooglePhotosAlbum(
+    url: String,
+    forceRefresh: Boolean = true,
+  ): Result<GooglePhotosAlbum> {
+    val result = googlePhotosClient.fetchAlbum(url, forceRefresh = forceRefresh)
+    result.onSuccess { cacheWallpapers(it.items) }
+    return result
+  }
+
+  fun clearGooglePhotosCache(url: String? = null) {
+    googlePhotosClient.clearCache(url)
   }
 
   suspend fun fetchWallpapers(
@@ -46,6 +63,7 @@ class WallpaperRepository(
     source: WallpaperSource = WallpaperSource.AUTO,
     page: Int,
     randomSeed: String? = null,
+    googlePhotosAlbumUrl: String = "",
   ): Result<WallpaperPageResult> =
     withContext(Dispatchers.IO) {
       val trimmedQuery = query.trim()
@@ -84,6 +102,18 @@ class WallpaperRepository(
               val baseTerms = trimmedQuery.ifBlank { category.commonsQuery }
               fetchFromCommons(baseTerms, category.label, resolutionFilter, sortOrder, page)
             }
+          return@withContext attempt.onSuccess { cacheWallpapers(it.items) }
+        }
+
+        WallpaperSource.GOOGLE_PHOTOS -> {
+          val attempt =
+            fetchFromGooglePhotosAlbum(
+              albumUrl = googlePhotosAlbumUrl,
+              customQuery = trimmedQuery,
+              sortOrder = sortOrder,
+              page = page,
+              randomSeed = randomSeed,
+            )
           return@withContext attempt.onSuccess { cacheWallpapers(it.items) }
         }
 
@@ -171,6 +201,64 @@ class WallpaperRepository(
           )
       Result.failure(failure)
     }
+
+  private suspend fun fetchFromGooglePhotosAlbum(
+    albumUrl: String,
+    customQuery: String,
+    sortOrder: SortOrder,
+    page: Int,
+    randomSeed: String?,
+  ): Result<WallpaperPageResult> {
+    if (albumUrl.isBlank()) {
+      return Result.failure(
+        IllegalStateException(
+          "Add a Google Photos shared album link in Studio Preferences to browse it here.",
+        ),
+      )
+    }
+
+    val albumResult = googlePhotosClient.fetchAlbum(albumUrl, forceRefresh = false)
+    return albumResult.map { album ->
+      val filtered =
+        if (customQuery.isBlank()) {
+          album.items
+        } else {
+          album.items.filter { item ->
+            item.title.contains(customQuery, ignoreCase = true) ||
+              item.sourceName.contains(customQuery, ignoreCase = true)
+          }
+        }
+
+      val sorted =
+        when (sortOrder) {
+          SortOrder.RANDOM -> {
+            val seed = randomSeed?.hashCode()?.toLong() ?: 0L
+            filtered.shuffled(Random(seed))
+          }
+          SortOrder.LATEST -> filtered.reversed()
+          SortOrder.TOPLIST,
+          SortOrder.VIEWS,
+          SortOrder.FAVORITES, -> filtered
+        }
+
+      val pageSize = 24
+      val startIndex = ((page - 1).coerceAtLeast(0)) * pageSize
+      if (startIndex >= sorted.size) {
+        WallpaperPageResult(
+          items = emptyList(),
+          hasMore = false,
+          activeSource = album.title.ifBlank { "Google Photos" },
+        )
+      } else {
+        val endIndex = (startIndex + pageSize).coerceAtMost(sorted.size)
+        WallpaperPageResult(
+          items = sorted.subList(startIndex, endIndex),
+          hasMore = endIndex < sorted.size,
+          activeSource = album.title.ifBlank { "Google Photos" },
+        )
+      }
+    }
+  }
 
   private suspend fun fetchFromBingBackdrops(
     customQuery: String,

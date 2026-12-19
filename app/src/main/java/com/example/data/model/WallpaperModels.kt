@@ -70,6 +70,7 @@ enum class WallpaperSource(val label: String) {
   BACKDROPS("Backdrops UHD"),
   WALLHAVEN("Wallhaven"),
   COMMONS("Commons UHD"),
+  GOOGLE_PHOTOS("Google Photos"),
 }
 
 enum class WallpaperCategory(

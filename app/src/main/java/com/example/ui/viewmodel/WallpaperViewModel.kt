@@ -138,6 +138,12 @@ class WallpaperViewModel(
   private val _snackbarMessage = MutableStateFlow<String?>(null)
   val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
+  private val _isSavingAlbum = MutableStateFlow(false)
+  val isSavingAlbum: StateFlow<Boolean> = _isSavingAlbum.asStateFlow()
+
+  private val _albumErrorMessage = MutableStateFlow<String?>(null)
+  val albumErrorMessage: StateFlow<String?> = _albumErrorMessage.asStateFlow()
+
   private var loadJob: Job? = null
   private var loadMoreJob: Job? = null
   private var randomSeed: String = UUID.randomUUID().toString().take(6)
@@ -245,6 +251,7 @@ class WallpaperViewModel(
             errorMessage = null,
           )
         }
+        val albumUrl = preferences.value.googlePhotosAlbumUrl
         var resolvedPage = targetPage
         var result =
           repository.fetchWallpapers(
@@ -255,6 +262,7 @@ class WallpaperViewModel(
             source = state.selectedSource,
             page = targetPage,
             randomSeed = randomSeed,
+            googlePhotosAlbumUrl = albumUrl,
           )
 
         if (result.isSuccess && result.getOrThrow().items.isEmpty() && targetPage > 1) {
@@ -268,6 +276,7 @@ class WallpaperViewModel(
               source = state.selectedSource,
               page = 1,
               randomSeed = randomSeed,
+              googlePhotosAlbumUrl = albumUrl,
             )
         }
 
@@ -337,7 +346,7 @@ class WallpaperViewModel(
     }
   }
 
-  private fun fetchFirstPage() {
+  private fun fetchFirstPage(albumUrlOverride: String? = null) {
     loadJob?.cancel()
     loadMoreJob?.cancel()
     val state = _galleryState.value
@@ -361,6 +370,7 @@ class WallpaperViewModel(
             source = state.selectedSource,
             page = 1,
             randomSeed = randomSeed,
+            googlePhotosAlbumUrl = albumUrlOverride ?: preferences.value.googlePhotosAlbumUrl,
           )
         result
           .onSuccess { pageResult ->
@@ -406,6 +416,7 @@ class WallpaperViewModel(
             source = state.selectedSource,
             page = nextPage,
             randomSeed = randomSeed,
+            googlePhotosAlbumUrl = preferences.value.googlePhotosAlbumUrl,
           )
         result
           .onSuccess { pageResult ->
@@ -718,6 +729,79 @@ class WallpaperViewModel(
 
   fun setGalleryLayoutMode(mode: GalleryLayoutMode) {
     viewModelScope.launch { prefsRepository.setGalleryLayoutMode(mode) }
+  }
+
+  fun clearAlbumError() {
+    _albumErrorMessage.value = null
+  }
+
+  fun saveGooglePhotosAlbum(rawUrl: String, onSuccess: () -> Unit = {}) {
+    if (_isSavingAlbum.value) return
+    viewModelScope.launch {
+      _isSavingAlbum.value = true
+      _albumErrorMessage.value = null
+      val result = repository.validateAndFetchGooglePhotosAlbum(rawUrl, forceRefresh = true)
+      result
+        .onSuccess { album ->
+          prefsRepository.addOrUpdateGooglePhotosAlbum(url = album.sourceUrl, title = album.title)
+          _isSavingAlbum.value = false
+          _galleryState.update {
+            it.copy(
+              selectedSource = WallpaperSource.GOOGLE_PHOTOS,
+              activeQuery = "",
+              searchInput = "",
+              wallpapers = album.items.take(24),
+              hasMore = album.items.size > 24,
+              currentPage = 1,
+              isLoading = false,
+              isRefreshing = false,
+              errorMessage = null,
+              activeSource = album.title.ifBlank { "Google Photos" },
+            )
+          }
+          _snackbarMessage.value = "Loaded ${album.items.size} wallpapers from ${album.title}"
+          onSuccess()
+        }
+        .onFailure { err ->
+          _isSavingAlbum.value = false
+          _albumErrorMessage.value =
+            err.localizedMessage ?: "Couldn't load that Google Photos shared album link."
+        }
+    }
+  }
+
+  fun selectGooglePhotosAlbum(url: String, onDone: () -> Unit = {}) {
+    if (url.isBlank()) return
+    viewModelScope.launch {
+      prefsRepository.selectActiveGooglePhotosAlbum(url)
+      _galleryState.update {
+        it.copy(
+          selectedSource = WallpaperSource.GOOGLE_PHOTOS,
+          activeQuery = "",
+          searchInput = "",
+        )
+      }
+      fetchFirstPage(albumUrlOverride = url)
+      onDone()
+    }
+  }
+
+  fun removeGooglePhotosAlbum(url: String) {
+    viewModelScope.launch {
+      val wasActive = preferences.value.googlePhotosAlbumUrl == url.trim()
+      repository.clearGooglePhotosCache(url)
+      val nextActive = prefsRepository.removeGooglePhotosAlbum(url)
+      _albumErrorMessage.value = null
+      if (_galleryState.value.selectedSource == WallpaperSource.GOOGLE_PHOTOS && wasActive) {
+        if (nextActive != null) {
+          fetchFirstPage(albumUrlOverride = nextActive.url)
+        } else {
+          _galleryState.update { it.copy(selectedSource = WallpaperSource.AUTO) }
+          fetchFirstPage()
+        }
+      }
+      _snackbarMessage.value = "Removed Google Photos album"
+    }
   }
 
   class Factory(

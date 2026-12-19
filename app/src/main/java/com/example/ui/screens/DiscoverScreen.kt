@@ -77,6 +77,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -122,6 +123,7 @@ import com.example.data.model.SortOrder
 import com.example.data.model.WallpaperCategory
 import com.example.data.model.WallpaperItem
 import com.example.data.model.WallpaperSource
+import com.example.data.preferences.GooglePhotosAlbumEntry
 import com.example.ui.viewmodel.GalleryUiState
 import kotlinx.coroutines.launch
 
@@ -136,6 +138,9 @@ fun DiscoverScreen(
   onResolutionSelect: (ResolutionFilter) -> Unit,
   onSortOrderSelect: (SortOrder) -> Unit,
   onSourceSelect: (WallpaperSource) -> Unit,
+  googlePhotosAlbums: List<GooglePhotosAlbumEntry> = emptyList(),
+  activeGooglePhotosAlbumUrl: String = "",
+  onSelectGooglePhotosAlbum: (String) -> Unit = {},
   onSearchInputChange: (String) -> Unit,
   onSearchSubmit: () -> Unit,
   onClearSearch: () -> Unit,
@@ -249,9 +254,12 @@ fun DiscoverScreen(
             resolutionFilter = uiState.resolutionFilter,
             sortOrder = uiState.sortOrder,
             selectedSource = uiState.selectedSource,
+            googlePhotosAlbums = googlePhotosAlbums,
+            activeGooglePhotosAlbumUrl = activeGooglePhotosAlbumUrl,
             onResolutionSelect = onResolutionSelect,
             onSortOrderSelect = onSortOrderSelect,
             onSourceSelect = onSourceSelect,
+            onSelectGooglePhotosAlbum = onSelectGooglePhotosAlbum,
           )
         }
       }
@@ -705,12 +713,24 @@ private fun FilterSortBar(
   resolutionFilter: ResolutionFilter,
   sortOrder: SortOrder,
   selectedSource: WallpaperSource,
+  googlePhotosAlbums: List<GooglePhotosAlbumEntry>,
+  activeGooglePhotosAlbumUrl: String,
   onResolutionSelect: (ResolutionFilter) -> Unit,
   onSortOrderSelect: (SortOrder) -> Unit,
   onSourceSelect: (WallpaperSource) -> Unit,
+  onSelectGooglePhotosAlbum: (String) -> Unit,
 ) {
   var showSortMenu by remember { mutableStateOf(false) }
   var showSourceMenu by remember { mutableStateOf(false) }
+  val activeAlbumTitle =
+    googlePhotosAlbums.firstOrNull { it.url == activeGooglePhotosAlbumUrl }?.title
+      ?: googlePhotosAlbums.firstOrNull()?.title
+  val sourceChipLabel =
+    if (selectedSource == WallpaperSource.GOOGLE_PHOTOS && !activeAlbumTitle.isNullOrBlank()) {
+      activeAlbumTitle
+    } else {
+      selectedSource.label
+    }
 
   LazyRow(
     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
@@ -726,7 +746,12 @@ private fun FilterSortBar(
           shape = RoundedCornerShape(14.dp),
           label = {
             Row(verticalAlignment = Alignment.CenterVertically) {
-              Text(text = selectedSource.label, style = MaterialTheme.typography.labelMedium)
+              Text(
+                text = sourceChipLabel,
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+              )
               Icon(
                 imageVector = Icons.Rounded.ArrowDropDown,
                 contentDescription = null,
@@ -746,6 +771,9 @@ private fun FilterSortBar(
           onDismissRequest = { showSourceMenu = false },
         ) {
           WallpaperSource.entries.forEach { option ->
+            if (option == WallpaperSource.GOOGLE_PHOTOS && googlePhotosAlbums.isNotEmpty()) {
+              return@forEach
+            }
             DropdownMenuItem(
               text = { Text(option.label) },
               onClick = {
@@ -765,6 +793,49 @@ private fun FilterSortBar(
                   null
                 },
             )
+          }
+
+          if (googlePhotosAlbums.isNotEmpty()) {
+            HorizontalDivider(
+              modifier = Modifier.padding(vertical = 4.dp),
+              color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+            )
+            Text(
+              text = "GOOGLE PHOTOS ALBUMS",
+              style = MaterialTheme.typography.labelSmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+            googlePhotosAlbums.forEach { album ->
+              val isSelected =
+                selectedSource == WallpaperSource.GOOGLE_PHOTOS &&
+                  album.url == activeGooglePhotosAlbumUrl
+              DropdownMenuItem(
+                text = {
+                  Text(
+                    text = album.title.ifBlank { "Google Photos Album" },
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                  )
+                },
+                onClick = {
+                  showSourceMenu = false
+                  onSelectGooglePhotosAlbum(album.url)
+                },
+                trailingIcon =
+                  if (isSelected) {
+                    {
+                      Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                      )
+                    }
+                  } else {
+                    null
+                  },
+              )
+            }
           }
         }
       }

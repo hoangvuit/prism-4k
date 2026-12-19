@@ -85,6 +85,7 @@ import com.example.ui.components.SettingsSheet
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.DiscoverScreen
 import com.example.ui.screens.FavoritesScreen
+import com.example.ui.screens.HelpFaqScreen
 import com.example.ui.screens.WallpaperDetailScreen
 import com.example.ui.theme.Prism4KTheme
 import com.example.ui.theme.ThemeMode
@@ -99,6 +100,7 @@ import kotlinx.coroutines.launch
 object Routes {
   const val DISCOVER = "discover"
   const val FAVORITES = "favorites"
+  const val HELP = "help"
   const val DETAIL = "detail/{wallpaperId}"
 
   fun detail(id: String): String = "detail/${Uri.encode(id)}"
@@ -255,6 +257,8 @@ fun Prism4KApp(
   val favoriteIds by viewModel.favoriteIds.collectAsStateWithLifecycle()
   val isRotatingNow by viewModel.isRotatingNow.collectAsStateWithLifecycle()
   val snackbarMessage by viewModel.snackbarMessage.collectAsStateWithLifecycle()
+  val isSavingAlbum by viewModel.isSavingAlbum.collectAsStateWithLifecycle()
+  val albumErrorMessage by viewModel.albumErrorMessage.collectAsStateWithLifecycle()
 
   val navController = rememberNavController()
   val backStackEntry by navController.currentBackStackEntryAsState()
@@ -412,6 +416,9 @@ fun Prism4KApp(
                   onResolutionSelect = viewModel::selectResolution,
                   onSortOrderSelect = viewModel::selectSortOrder,
                   onSourceSelect = viewModel::selectSource,
+                  googlePhotosAlbums = preferences.googlePhotosAlbums,
+                  activeGooglePhotosAlbumUrl = preferences.googlePhotosAlbumUrl,
+                  onSelectGooglePhotosAlbum = { url -> viewModel.selectGooglePhotosAlbum(url) },
                   onSearchInputChange = viewModel::onSearchInputChange,
                   onSearchSubmit = viewModel::submitSearch,
                   onClearSearch = viewModel::clearSearch,
@@ -453,6 +460,12 @@ fun Prism4KApp(
                     onClearSignInError()
                     showSettingsSheet = true
                   },
+                )
+              }
+
+              composable(Routes.HELP) {
+                HelpFaqScreen(
+                  onBack = { navController.popBackStack() },
                 )
               }
 
@@ -524,6 +537,27 @@ fun Prism4KApp(
             viewModel.selectResolution(res)
           },
           onCropModeChange = viewModel::setCropMode,
+          isGooglePhotosActive =
+            galleryState.selectedSource == com.example.data.model.WallpaperSource.GOOGLE_PHOTOS,
+          isSavingAlbum = isSavingAlbum,
+          albumErrorMessage = albumErrorMessage,
+          onSaveGooglePhotosAlbum = { url ->
+            viewModel.saveGooglePhotosAlbum(url) {
+              showSettingsSheet = false
+            }
+          },
+          onSelectGooglePhotosAlbum = { url ->
+            viewModel.selectGooglePhotosAlbum(url) {
+              showSettingsSheet = false
+            }
+          },
+          onRemoveGooglePhotosAlbum = viewModel::removeGooglePhotosAlbum,
+          onClearAlbumError = viewModel::clearAlbumError,
+          onOpenHelpFaq = {
+            navController.navigate(Routes.HELP) {
+              launchSingleTop = true
+            }
+          },
           onSignInWithGoogle = { onSignInWithGoogle(null) },
           onSignOut = { viewModel.signOut(auth) },
         )

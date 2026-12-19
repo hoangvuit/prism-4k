@@ -21,38 +21,54 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Crop
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Wallpaper
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
@@ -75,10 +91,19 @@ fun SettingsSheet(
   onDynamicColorChange: (Boolean) -> Unit,
   onDefaultResolutionChange: (ResolutionFilter) -> Unit,
   onCropModeChange: (CropMode) -> Unit,
+  isGooglePhotosActive: Boolean,
+  isSavingAlbum: Boolean,
+  albumErrorMessage: String?,
+  onSaveGooglePhotosAlbum: (String) -> Unit,
+  onSelectGooglePhotosAlbum: (String) -> Unit,
+  onRemoveGooglePhotosAlbum: (String) -> Unit,
+  onClearAlbumError: () -> Unit,
+  onOpenHelpFaq: () -> Unit,
   onSignInWithGoogle: () -> Unit,
   onSignOut: () -> Unit,
 ) {
   val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  var albumInput by remember { mutableStateOf("") }
 
   ModalBottomSheet(
     onDismissRequest = onDismiss,
@@ -372,6 +397,274 @@ fun SettingsSheet(
               }
             }
           }
+        }
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+      // Google Photos Shared Album Source
+      Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.SpaceBetween,
+          modifier = Modifier.fillMaxWidth(),
+        ) {
+          Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.weight(1f),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.PhotoLibrary,
+              contentDescription = null,
+              tint = MaterialTheme.colorScheme.primary,
+              modifier = Modifier.size(18.dp),
+            )
+            Text(text = "Google Photos Albums", style = MaterialTheme.typography.titleMedium)
+          }
+
+          TextButton(
+            onClick = {
+              onDismiss()
+              onOpenHelpFaq()
+            },
+            modifier = Modifier.testTag("google_photos_faq_link"),
+          ) {
+            Icon(
+              imageVector = Icons.Rounded.HelpOutline,
+              contentDescription = null,
+              modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text("FAQ")
+          }
+        }
+
+        Text(
+          text =
+            "Save one or more public shared album links to browse them as wallpaper sources. Tap FAQ for details on Google's album limits.",
+          style = MaterialTheme.typography.bodyMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+
+        if (preferences.googlePhotosAlbums.isNotEmpty()) {
+          Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            preferences.googlePhotosAlbums.forEachIndexed { index, album ->
+              val isSelectedAlbum =
+                isGooglePhotosActive && album.url == preferences.googlePhotosAlbumUrl
+              val isCurrentDefault = album.url == preferences.googlePhotosAlbumUrl
+              Surface(
+                onClick = { onSelectGooglePhotosAlbum(album.url) },
+                shape = RoundedCornerShape(16.dp),
+                color =
+                  if (isSelectedAlbum) {
+                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                  } else {
+                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                  },
+                modifier =
+                  Modifier.fillMaxWidth()
+                    .border(
+                      width = if (isSelectedAlbum) 1.5.dp else 1.dp,
+                      color =
+                        if (isSelectedAlbum) {
+                          MaterialTheme.colorScheme.primary
+                        } else {
+                          MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        },
+                      shape = RoundedCornerShape(16.dp),
+                    )
+                    .testTag("google_photos_album_item_$index"),
+              ) {
+                Row(
+                  modifier = Modifier.fillMaxWidth().padding(start = 14.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                  verticalAlignment = Alignment.CenterVertically,
+                  horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                  Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                      text = album.title.ifBlank { "Shared Google Photos Album" },
+                      style = MaterialTheme.typography.titleSmall,
+                      fontWeight = FontWeight.SemiBold,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                      text = album.url,
+                      style = MaterialTheme.typography.bodySmall,
+                      color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      maxLines = 1,
+                      overflow = TextOverflow.Ellipsis,
+                    )
+                    if (isSelectedAlbum) {
+                      Text(
+                        text = "Active source",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                      )
+                    } else if (isCurrentDefault) {
+                      Text(
+                        text = "Tap to switch Discover to this album",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                      )
+                    }
+                  }
+
+                  if (isSelectedAlbum) {
+                    Icon(
+                      imageVector = Icons.Rounded.Check,
+                      contentDescription = "Active album",
+                      tint = MaterialTheme.colorScheme.primary,
+                      modifier = Modifier.size(18.dp),
+                    )
+                  }
+
+                  IconButton(
+                    onClick = { onRemoveGooglePhotosAlbum(album.url) },
+                    modifier = Modifier.testTag("remove_google_photos_album_button_$index"),
+                  ) {
+                    Icon(
+                      imageVector = Icons.Rounded.DeleteOutline,
+                      contentDescription = "Remove saved album",
+                      tint = MaterialTheme.colorScheme.error,
+                    )
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        OutlinedTextField(
+          value = albumInput,
+          onValueChange = {
+            albumInput = it
+            if (albumErrorMessage != null) onClearAlbumError()
+          },
+          label = {
+            Text(
+              if (preferences.googlePhotosAlbums.isEmpty()) {
+                "Shared album link"
+              } else {
+                "Add another album link"
+              },
+            )
+          },
+          placeholder = { Text("https://photos.app.goo.gl/…") },
+          singleLine = true,
+          enabled = !isSavingAlbum,
+          trailingIcon =
+            if (albumInput.isNotEmpty() && !isSavingAlbum) {
+              {
+                IconButton(
+                  onClick = {
+                    albumInput = ""
+                    onClearAlbumError()
+                  },
+                ) {
+                  Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Clear album link",
+                  )
+                }
+              }
+            } else {
+              null
+            },
+          keyboardOptions =
+            KeyboardOptions(
+              keyboardType = KeyboardType.Uri,
+              imeAction = ImeAction.Done,
+            ),
+          keyboardActions =
+            KeyboardActions(
+              onDone = {
+                if (albumInput.isNotBlank() && !isSavingAlbum) {
+                  onSaveGooglePhotosAlbum(albumInput)
+                }
+              },
+            ),
+          shape = RoundedCornerShape(14.dp),
+          modifier = Modifier.fillMaxWidth().testTag("google_photos_album_input"),
+        )
+
+        if (!albumErrorMessage.isNullOrBlank()) {
+          Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.errorContainer,
+            modifier = Modifier.fillMaxWidth(),
+          ) {
+            Text(
+              text = albumErrorMessage,
+              style = MaterialTheme.typography.bodyMedium,
+              color = MaterialTheme.colorScheme.onErrorContainer,
+              modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+          }
+        }
+
+        Button(
+          onClick = { onSaveGooglePhotosAlbum(albumInput) },
+          enabled = albumInput.isNotBlank() && !isSavingAlbum,
+          shape = RoundedCornerShape(14.dp),
+          modifier =
+            Modifier.fillMaxWidth()
+              .height(48.dp)
+              .testTag("save_google_photos_album_button"),
+        ) {
+          if (isSavingAlbum) {
+            CircularProgressIndicator(
+              modifier = Modifier.size(18.dp),
+              strokeWidth = 2.dp,
+              color = MaterialTheme.colorScheme.onPrimary,
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text("Loading album…", fontWeight = FontWeight.SemiBold)
+          } else {
+            Text("Add & Use Album", fontWeight = FontWeight.SemiBold)
+          }
+        }
+      }
+
+      HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+      // Help & FAQ Row
+      Surface(
+        onClick = {
+          onDismiss()
+          onOpenHelpFaq()
+        },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+        modifier = Modifier.fillMaxWidth().testTag("settings_help_faq_button"),
+      ) {
+        Row(
+          modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Icon(
+            imageVector = Icons.Rounded.HelpOutline,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            Text(
+              text = "Help & FAQ",
+              style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+              text = "Google Photos album limits, tips & framing guide",
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+          }
+          Icon(
+            imageVector = Icons.Rounded.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          )
         }
       }
 
